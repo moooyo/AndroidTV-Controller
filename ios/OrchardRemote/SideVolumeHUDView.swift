@@ -111,7 +111,10 @@ struct SideVolumeHUDView: View {
                 }
                 .frame(width: renderedWidth, height: max(0, renderedHeight * fillFraction), alignment: .bottom)
                 .clipped()
-                .animation(isDragging ? nil : .easeOut(duration: 0.09), value: fillFraction)
+                .animation(
+                    isDragging ? nil : .spring(response: 0.21, dampingFraction: 1.0),
+                    value: fillFraction
+                )
             }
             .frame(width: renderedWidth, height: renderedHeight)
             .clipShape(Capsule())

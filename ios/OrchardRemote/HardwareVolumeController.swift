@@ -1,3 +1,4 @@
+import ATVRemoteKit
 import AVFoundation
 import MediaPlayer
 import SwiftUI
@@ -6,11 +7,10 @@ import UIKit
 /// Intercepts iPhone hardware side volume buttons while the app is active in the foreground
 /// and suppresses the iOS system volume HUD by embedding a hidden MPVolumeView.
 ///
-/// Uses a wide `[0.15, 0.85]` safe window so normal taps and holds perform zero programmatic
-/// `MPVolumeSlider` XPC writes during active adjustment, recentering silently only after
-/// 350ms of idleness or when approaching a boundary, and restoring the user's original
-/// iPhone volume whenever the app leaves the active foreground (lock screen, app switch,
-/// Control Center, or feature toggle).
+/// Uses a wide `[0.07, 0.93]` safe window with directional reset echo filtering so normal
+/// taps and holds perform zero programmatic `MPVolumeSlider` writes during adjustment,
+/// recenter asymmetrically at boundaries (giving 11+ uninterrupted steps per reset) without
+/// any reverse bounce-back, and restore the user's original iPhone volume on `.inactive`.
 @MainActor
 final class HardwareVolumeController: NSObject {
     enum Direction {
@@ -22,10 +22,12 @@ final class HardwareVolumeController: NSObject {
 
     private let safeMinVolume: Float = 0.07
     private let safeMaxVolume: Float = 0.93
-    private let anchorVolume: Float = 0.50
+    private let idleAnchorVolume: Float = 0.50
+    private let topBoundaryResetVolume: Float = 0.25
+    private let bottomBoundaryResetVolume: Float = 0.75
     private let idleResetDelay: TimeInterval = 0.45
     private let boundaryResetDelay: TimeInterval = 0.015
-    private let resetSuppressWindow: TimeInterval = 0.25
+    private let resetSuppressWindow: TimeInterval = 0.40
     private let volumeEpsilon: Float = 0.001
 
     private var isActive = false
@@ -36,9 +38,7 @@ final class HardwareVolumeController: NSObject {
     private var didMutateSystemVolume = false
     private var needsInitialSafeNudge = false
 
-    private var lastKnownVolume: Float = 0.5
-    private var pendingResetTarget: Float?
-    private var suppressResetUntil: Date = .distantPast
+    private var filter = HardwareVolumeStepFilter(initialVolume: 0.5)
     private var resetWorkItem: DispatchWorkItem?
 
     func attach(volumeView: MPVolumeView) {
@@ -48,7 +48,7 @@ final class HardwareVolumeController: NSObject {
         if isActive && needsInitialSafeNudge && volumeSlider != nil {
             needsInitialSafeNudge = false
             didMutateSystemVolume = true
-            scheduleSilentReset(to: anchorVolume, delay: boundaryResetDelay)
+            scheduleSilentReset(to: idleAnchorVolume, delay: boundaryResetDelay)
         }
     }
 
@@ -65,17 +65,15 @@ final class HardwareVolumeController: NSObject {
         }
 
         let current = session.outputVolume
-        let now = Date()
-        if let trailingRestore = pendingResetTarget, now <= suppressResetUntil {
-            // Returning to active right after an `.inactive` restore (e.g. cancelled swipe-up):
-            // preserve the true user volume and keep absorbing the trailing KVO echo.
-            savedUserVolume = trailingRestore
-            lastKnownVolume = trailingRestore
+        let now = Date().timeIntervalSinceReferenceDate
+        if let trailing = filter.pendingReset, now <= trailing.expiresAt {
+            // Returning to active immediately after an `.inactive` restore (e.g. cancelled swipe-up):
+            // keep the true user volume and continue absorbing the trailing KVO echo.
+            savedUserVolume = trailing.target
+            filter.resetTracking(to: trailing.target, clearPendingReset: false)
         } else {
             savedUserVolume = current
-            lastKnownVolume = current
-            pendingResetTarget = nil
-            suppressResetUntil = .distantPast
+            filter.resetTracking(to: current, clearPendingReset: true)
         }
         didMutateSystemVolume = false
         needsInitialSafeNudge = false
@@ -92,7 +90,7 @@ final class HardwareVolumeController: NSObject {
         if effectiveInitial < safeMinVolume || effectiveInitial > safeMaxVolume {
             if volumeSlider != nil {
                 didMutateSystemVolume = true
-                scheduleSilentReset(to: anchorVolume, delay: boundaryResetDelay)
+                scheduleSilentReset(to: idleAnchorVolume, delay: boundaryResetDelay)
             } else {
                 needsInitialSafeNudge = true
             }
@@ -107,8 +105,6 @@ final class HardwareVolumeController: NSObject {
         resetWorkItem = nil
         observation?.invalidate()
         observation = nil
-        pendingResetTarget = nil
-        suppressResetUntil = .distantPast
         needsInitialSafeNudge = false
 
         // Restore the user's pre-session iPhone volume while iOS still permits MPVolumeSlider writes
@@ -118,8 +114,13 @@ final class HardwareVolumeController: NSObject {
            let slider = volumeSlider {
             let current = AVAudioSession.sharedInstance().outputVolume
             if abs(current - original) > volumeEpsilon {
-                pendingResetTarget = original
-                suppressResetUntil = Date().addingTimeInterval(resetSuppressWindow)
+                let now = Date().timeIntervalSinceReferenceDate
+                filter.beginProgrammaticReset(
+                    from: current,
+                    to: original,
+                    now: now,
+                    suppressDuration: resetSuppressWindow
+                )
                 applySliderValue(slider, value: original)
             }
         }
@@ -131,57 +132,24 @@ final class HardwareVolumeController: NSObject {
     private func handleOutputVolumeChange(_ newValue: Float) {
         guard isActive else { return }
 
-        if let target = pendingResetTarget {
-            let now = Date()
-            if now <= suppressResetUntil {
-                if abs(newValue - target) <= 0.025 {
-                    pendingResetTarget = nil
-                    suppressResetUntil = .distantPast
-                    lastKnownVolume = newValue
-                    return
-                }
-                let movingTowardTarget =
-                    (target > lastKnownVolume && newValue > lastKnownVolume && newValue < target) ||
-                    (target < lastKnownVolume && newValue < lastKnownVolume && newValue > target)
-                if movingTowardTarget {
-                    lastKnownVolume = newValue
-                    return
-                }
-            }
-            pendingResetTarget = nil
-            suppressResetUntil = .distantPast
-        }
-
-        let delta = newValue - lastKnownVolume
-        let direction: Direction?
-        if abs(delta) < volumeEpsilon {
-            if newValue >= 0.99 {
-                direction = .up
-            } else if newValue <= 0.01 {
-                direction = .down
-            } else {
-                direction = nil
-            }
-        } else {
-            direction = delta > 0 ? .up : .down
-        }
-
-        lastKnownVolume = newValue
-        guard let direction else { return }
+        let now = Date().timeIntervalSinceReferenceDate
+        guard let stepDir = filter.processOutputVolume(newValue, now: now) else { return }
 
         didMutateSystemVolume = true
-        onVolumeStep?(direction)
+        onVolumeStep?(stepDir == .up ? .up : .down)
 
         resetWorkItem?.cancel()
         resetWorkItem = nil
 
-        if newValue < safeMinVolume || newValue > safeMaxVolume {
-            // Reached the edge of the safe window (~6–11 consecutive steps); recenter once so
-            // continuous holding never pins against 0.0 or 1.0.
-            scheduleSilentReset(to: anchorVolume, delay: boundaryResetDelay)
-        } else if abs(newValue - anchorVolume) > 0.04 {
+        if newValue > safeMaxVolume {
+            // Reached upper edge while raising volume: jump down to 0.25 for 11+ more uninterrupted UP steps.
+            scheduleSilentReset(to: topBoundaryResetVolume, delay: boundaryResetDelay)
+        } else if newValue < safeMinVolume {
+            // Reached lower edge while lowering volume: jump up to 0.75 for 11+ more uninterrupted DOWN steps.
+            scheduleSilentReset(to: bottomBoundaryResetVolume, delay: boundaryResetDelay)
+        } else if abs(newValue - idleAnchorVolume) > 0.04 {
             // Stay completely write-free while actively adjusting; recenter once after user stops.
-            scheduleSilentReset(to: anchorVolume, delay: idleResetDelay)
+            scheduleSilentReset(to: idleAnchorVolume, delay: idleResetDelay)
         }
     }
 
@@ -194,11 +162,16 @@ final class HardwareVolumeController: NSObject {
             self.resetWorkItem = nil
             let current = AVAudioSession.sharedInstance().outputVolume
             guard abs(current - target) > 0.015 else {
-                self.lastKnownVolume = current
+                self.filter.resetTracking(to: current, clearPendingReset: true)
                 return
             }
-            self.pendingResetTarget = target
-            self.suppressResetUntil = Date().addingTimeInterval(self.resetSuppressWindow)
+            let now = Date().timeIntervalSinceReferenceDate
+            self.filter.beginProgrammaticReset(
+                from: current,
+                to: target,
+                now: now,
+                suppressDuration: self.resetSuppressWindow
+            )
             self.applySliderValue(slider, value: target)
         }
         resetWorkItem = work

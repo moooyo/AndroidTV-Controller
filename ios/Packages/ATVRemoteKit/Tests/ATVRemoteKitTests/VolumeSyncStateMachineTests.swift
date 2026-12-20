@@ -120,3 +120,48 @@ struct VolumeSyncStateMachineTests {
         #expect(!sm.isCommandInFlight)
     }
 }
+
+@Suite("HardwareVolumeStepFilter")
+struct HardwareVolumeStepFilterTests {
+    @Test("Holding Volume Up through boundary reset absorbs multi-frame reset echoes with zero bounce-back")
+    func upwardHoldThroughBoundaryResetHasZeroBounceBack() {
+        var filter = HardwareVolumeStepFilter(initialVolume: 0.875)
+        // User holds Volume Up and hits 0.9375 -> triggers reset to 0.25 (.down).
+        #expect(filter.processOutputVolume(0.9375, now: 1.00) == .up)
+        filter.beginProgrammaticReset(from: 0.9375, to: 0.25, now: 1.015, suppressDuration: 0.40)
+
+        // User is STILL holding Volume Up -> hardware emits 1.00 before mediaserverd applies 0.25.
+        #expect(filter.processOutputVolume(1.00, now: 1.12) == .up)
+        // Pending reset must remain active so trailing reset frames are still absorbed.
+        #expect(filter.pendingReset != nil)
+
+        // mediaserverd delivers 4 animated reset frames from 1.00 down to 0.25 -> ALL absorbed!
+        #expect(filter.processOutputVolume(0.8125, now: 1.15) == nil)
+        #expect(filter.processOutputVolume(0.625, now: 1.16) == nil)
+        #expect(filter.processOutputVolume(0.4375, now: 1.17) == nil)
+        #expect(filter.processOutputVolume(0.25, now: 1.18) == nil)
+        #expect(filter.pendingReset == nil)
+
+        // Next held Volume Up step works immediately.
+        #expect(filter.processOutputVolume(0.3125, now: 1.32) == .up)
+    }
+
+    @Test("Holding Volume Down through boundary reset absorbs multi-frame reset echoes with zero bounce-back")
+    func downwardHoldThroughBoundaryResetHasZeroBounceBack() {
+        var filter = HardwareVolumeStepFilter(initialVolume: 0.125)
+        #expect(filter.processOutputVolume(0.0625, now: 2.00) == .down)
+        filter.beginProgrammaticReset(from: 0.0625, to: 0.75, now: 2.015, suppressDuration: 0.40)
+
+        // User still holding Volume Down -> hits 0.00 before reset takes effect.
+        #expect(filter.processOutputVolume(0.00, now: 2.12) == .down)
+
+        // mediaserverd delivers upward reset frames -> ALL absorbed!
+        #expect(filter.processOutputVolume(0.25, now: 2.15) == nil)
+        #expect(filter.processOutputVolume(0.50, now: 2.16) == nil)
+        #expect(filter.processOutputVolume(0.75, now: 2.17) == nil)
+        #expect(filter.pendingReset == nil)
+
+        // Next held Volume Down step fires cleanly.
+        #expect(filter.processOutputVolume(0.6875, now: 2.32) == .down)
+    }
+}
