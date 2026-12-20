@@ -62,6 +62,7 @@ final class RemoteViewModel {
 
     // Floating Apple-style side volume HUD & ACK-driven single-flight volume sync
     var showVolumeHUD: Bool = false
+    private(set) var volumeHUDStage: VolumeHUDStage = .initial
     private(set) var hudVolumeLevel: Int = 0
     private(set) var hudIsMuted: Bool = false
     private var volumeHUDTask: Task<Void, Never>?
@@ -117,11 +118,15 @@ final class RemoteViewModel {
     var debugNowPlayingOverride: NowPlayingState?
     var debugAppsOverride: [TVAppItem]?
     var debugVolumeMaxOverride: Int?
-    var debugForceVolumeHUDExpanded: Bool = false
 
-    func setDebugVolumePreview(level: Int, maxLevel: Int, isMuted: Bool = false, expanded: Bool = false) {
+    func setDebugVolumePreview(
+        level: Int,
+        maxLevel: Int,
+        isMuted: Bool = false,
+        stage: VolumeHUDStage = .initial
+    ) {
         debugVolumeMaxOverride = maxLevel
-        debugForceVolumeHUDExpanded = expanded
+        volumeHUDStage = stage
         volumeSync.syncBaseline(level: level, max: maxLevel, muted: isMuted)
         hudVolumeLevel = level
         hudIsMuted = isMuted
@@ -712,7 +717,7 @@ final class RemoteViewModel {
         let syncDir: VolumeStepDirection = (direction == .up) ? .up : .down
         let keyToDispatch = volumeSync.applyHardwareStep(syncDir)
         syncDisplayedVolumeFromStateMachine()
-        presentVolumeHUD()
+        presentVolumeHUD(fromConsecutiveStep: showVolumeHUD)
         if let keyToDispatch {
             dispatchSingleFlightVolumeKey(keyToDispatch)
         }
@@ -728,8 +733,11 @@ final class RemoteViewModel {
         }
         volumeHUDTask?.cancel()
         volumeHUDTask = nil
+        if volumeHUDStage != .expanded {
+            volumeHUDStage = .expanded
+        }
         if !showVolumeHUD {
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                 showVolumeHUD = true
             }
         }
@@ -741,10 +749,17 @@ final class RemoteViewModel {
     func handleVolumeHUDDragEnded() {
         let keyToDispatch = volumeSync.endDragging()
         syncDisplayedVolumeFromStateMachine()
+        if volumeHUDStage == .expanded {
+            volumeHUDStage = .slim
+        }
         if let keyToDispatch {
             dispatchSingleFlightVolumeKey(keyToDispatch)
         }
         scheduleVolumeHUDHide()
+    }
+
+    func handleVolumeHUDBoundaryHit() {
+        HapticsEngine.shared.navigationTick(intensity: 0.62)
     }
 
     private func handleTVVolumeConfirmation(level: Int, max: Int, muted: Bool) {
@@ -812,11 +827,15 @@ final class RemoteViewModel {
         syncDisplayedVolumeFromStateMachine()
     }
 
-    private func presentVolumeHUD() {
+    private func presentVolumeHUD(fromConsecutiveStep: Bool = false) {
         if !showVolumeHUD {
-            withAnimation(.easeOut(duration: 0.16)) {
+            volumeHUDStage = .initial
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                 showVolumeHUD = true
             }
+        } else if fromConsecutiveStep && !volumeSync.isDragging && volumeHUDStage != .slim {
+            // Matching iOS SBVolumeHUDView: first tap shows medium capsule, consecutive presses slim down.
+            volumeHUDStage = .slim
         }
         if !volumeSync.isDragging {
             scheduleVolumeHUDHide()

@@ -363,33 +363,27 @@ private struct SideVolumeHUDHost: View {
             if viewModel.showVolumeHUD {
                 VStack {
                     HStack {
-                        #if DEBUG
                         SideVolumeHUDView(
                             level: viewModel.hudVolumeLevel,
                             maxLevel: viewModel.volumeMax,
                             isMuted: viewModel.hudIsMuted,
+                            stage: viewModel.volumeHUDStage,
                             onDragChanged: viewModel.handleVolumeHUDDragChanged,
                             onDragEnded: viewModel.handleVolumeHUDDragEnded,
-                            debugForceExpanded: viewModel.debugForceVolumeHUDExpanded
+                            onBoundaryHit: viewModel.handleVolumeHUDBoundaryHit
                         )
-                        .padding(.leading, 2)
-                        .padding(.top, 122)
-                        #else
-                        SideVolumeHUDView(
-                            level: viewModel.hudVolumeLevel,
-                            maxLevel: viewModel.volumeMax,
-                            isMuted: viewModel.hudIsMuted,
-                            onDragChanged: viewModel.handleVolumeHUDDragChanged,
-                            onDragEnded: viewModel.handleVolumeHUDDragEnded
-                        )
-                        .padding(.leading, 2)
-                        .padding(.top, 122)
-                        #endif
+                        .padding(.leading, 4)
+                        .padding(.top, 128)
                         Spacer()
                     }
                     Spacer()
                 }
-                .transition(.opacity)
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .leading).combined(with: .opacity),
+                        removal: .move(edge: .leading).combined(with: .opacity)
+                    )
+                )
             }
         }
     }
