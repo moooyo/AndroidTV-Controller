@@ -38,6 +38,10 @@ public final class ATVRemoteClient {
     public private(set) var volumeLevel: Int = 0
     public private(set) var volumeMax: Int = 0
     public private(set) var isMuted: Bool = false
+    /// Invoked on `@MainActor` for every `RemoteSetVolumeLevel` frame received from the TV,
+    /// including confirmations where the numeric level is unchanged (e.g. clamped at 0 or max).
+    @ObservationIgnored
+    public var onVolumeConfirmation: (@MainActor (_ level: Int, _ max: Int, _ muted: Bool) -> Void)?
     public private(set) var currentAppPackage: String?
     public private(set) var currentAppLabel: String?
     public private(set) var imeCounter: Int = 0
@@ -298,6 +302,7 @@ public final class ATVRemoteClient {
             if volumeMax != newMax { volumeMax = newMax }
             if volumeLevel != newLevel { volumeLevel = newLevel }
             if isMuted != volume.volumeMuted { isMuted = volume.volumeMuted }
+            onVolumeConfirmation?(newLevel, newMax, volume.volumeMuted)
         }
 
         if let ime = message.remoteImeKeyInject {

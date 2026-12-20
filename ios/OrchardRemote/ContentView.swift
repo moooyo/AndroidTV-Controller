@@ -364,17 +364,18 @@ private struct SideVolumeHUDHost: View {
                 VStack {
                     HStack {
                         SideVolumeHUDView(
-                            level: viewModel.volumeLevel,
+                            level: viewModel.hudVolumeLevel,
                             maxLevel: viewModel.volumeMax,
-                            isMuted: viewModel.isMuted
+                            isMuted: viewModel.hudIsMuted,
+                            onDragChanged: viewModel.handleVolumeHUDDragChanged,
+                            onDragEnded: viewModel.handleVolumeHUDDragEnded
                         )
-                        .padding(.leading, 8)
-                        .padding(.top, 138)
+                        .padding(.leading, 2)
+                        .padding(.top, 122)
                         Spacer()
                     }
                     Spacer()
                 }
-                .allowsHitTesting(false)
                 .transition(.opacity)
             }
         }

@@ -7,23 +7,33 @@ import Foundation
 @MainActor
 final class LiveActivityCoordinator {
     private var currentActivityID: String?
+    private var currentDeviceName: String?
+    private var currentSessionKey: String?
     private var lastPushedState: OrchardRemoteAttributes.ContentState?
     private var lastPushDate: Date = .distantPast
     private var dismissedSessionKey: String?
     private var hasVerifiedEmptyActivities: Bool = false
 
+    // Cached authorization & debounced volume sync to avoid synchronous ActivityKit XPC
+    // on the main thread during rapid volume button presses.
+    private var cachedActivitiesEnabled: Bool?
+    private var lastAuthCheckDate: Date = .distantPast
+    private var volumeDebounceTask: Task<Void, Never>?
+    private var inFlightUpdateTask: Task<Void, Never>?
+    private var pendingUpdateState: (id: String, state: OrchardRemoteAttributes.ContentState)?
+
+    private static let volumeDebounceNanoseconds: UInt64 = 350_000_000
+    private static let authCacheIntervalSeconds: TimeInterval = 5.0
+
     var isActive: Bool {
-        guard let id = currentActivityID,
-              let activity = Activity<OrchardRemoteAttributes>.activities.first(where: { $0.id == id }) else {
-            return false
-        }
-        return activity.activityState == .active || activity.activityState == .stale
+        currentActivityID != nil
     }
 
     init() {
         let existing = Activity<OrchardRemoteAttributes>.activities
         if let first = existing.first {
             self.currentActivityID = first.id
+            self.currentDeviceName = first.attributes.deviceName
             self.lastPushedState = first.content.state
             self.hasVerifiedEmptyActivities = false
         } else {
@@ -34,6 +44,40 @@ final class LiveActivityCoordinator {
             Task.detached {
                 await Self.endActivities(matching: duplicateIDs)
             }
+        }
+    }
+
+    /// Refreshes cached ActivityKit state when returning to active foreground.
+    func refreshAuthorizationCache() {
+        cachedActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        lastAuthCheckDate = Date()
+
+        guard let id = currentActivityID else { return }
+        if let existing = Activity<OrchardRemoteAttributes>.activities.first(where: { $0.id == id }) {
+            switch existing.activityState {
+            case .dismissed:
+                if let currentSessionKey {
+                    dismissedSessionKey = currentSessionKey
+                }
+                currentActivityID = nil
+                currentDeviceName = nil
+                currentSessionKey = nil
+                lastPushedState = nil
+            case .ended:
+                currentActivityID = nil
+                currentDeviceName = nil
+                currentSessionKey = nil
+                lastPushedState = nil
+            case .active, .stale, .pending:
+                currentDeviceName = existing.attributes.deviceName
+            @unknown default:
+                currentDeviceName = existing.attributes.deviceName
+            }
+        } else {
+            currentActivityID = nil
+            currentDeviceName = nil
+            currentSessionKey = nil
+            lastPushedState = nil
         }
     }
 
@@ -71,7 +115,12 @@ final class LiveActivityCoordinator {
             return
         }
 
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+        let now = Date()
+        if cachedActivitiesEnabled == nil || now.timeIntervalSince(lastAuthCheckDate) >= Self.authCacheIntervalSeconds {
+            cachedActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+            lastAuthCheckDate = now
+        }
+        guard cachedActivitiesEnabled == true else {
             return
         }
 
@@ -80,37 +129,11 @@ final class LiveActivityCoordinator {
             dismissedSessionKey = nil
         }
 
-        var activeDeviceName: String?
-        if let id = currentActivityID {
-            if let existing = Activity<OrchardRemoteAttributes>.activities.first(where: { $0.id == id }) {
-                switch existing.activityState {
-                case .dismissed:
-                    currentActivityID = nil
-                    lastPushedState = nil
-                    if !pinned {
-                        dismissedSessionKey = sessionKey
-                        return
-                    }
-                case .ended:
-                    currentActivityID = nil
-                    lastPushedState = nil
-                case .active, .stale, .pending:
-                    activeDeviceName = existing.attributes.deviceName
-                @unknown default:
-                    activeDeviceName = existing.attributes.deviceName
-                }
-            } else {
-                currentActivityID = nil
-                lastPushedState = nil
-            }
-        }
-
         if let dismissedSessionKey, dismissedSessionKey == sessionKey, !pinned {
             return
         }
         dismissedSessionKey = nil
 
-        let now = Date()
         let interpolatedPositionMs = PlaybackProgressInterpolator.currentPositionMs(
             for: nowPlaying,
             at: now
@@ -131,16 +154,21 @@ final class LiveActivityCoordinator {
             updatedAt: now
         )
 
-        if let id = currentActivityID, activeDeviceName == deviceName {
-            guard shouldPushUpdate(from: lastPushedState, to: nextState, now: now) else {
+        if let id = currentActivityID, currentDeviceName == deviceName {
+            currentSessionKey = sessionKey
+            switch classifyUpdate(from: lastPushedState, to: nextState, now: now) {
+            case .skip:
                 return
-            }
-            lastPushedState = nextState
-            lastPushDate = now
-            Task.detached {
-                await Self.updateActivity(id: id, state: nextState)
+            case .immediate:
+                volumeDebounceTask?.cancel()
+                volumeDebounceTask = nil
+                commitActivityUpdate(id: id, state: nextState, at: now)
+            case .debouncedVolume:
+                scheduleDebouncedVolumeUpdate(id: id, state: nextState)
             }
         } else {
+            volumeDebounceTask?.cancel()
+            volumeDebounceTask = nil
             if currentActivityID != nil {
                 endAll()
             }
@@ -152,6 +180,8 @@ final class LiveActivityCoordinator {
                 pushType: nil
             ) {
                 currentActivityID = started.id
+                currentDeviceName = deviceName
+                currentSessionKey = sessionKey
                 lastPushedState = nextState
                 lastPushDate = now
                 hasVerifiedEmptyActivities = false
@@ -160,7 +190,12 @@ final class LiveActivityCoordinator {
     }
 
     func endAll() {
+        volumeDebounceTask?.cancel()
+        volumeDebounceTask = nil
+        pendingUpdateState = nil
         currentActivityID = nil
+        currentDeviceName = nil
+        currentSessionKey = nil
         lastPushedState = nil
         lastPushDate = .distantPast
         hasVerifiedEmptyActivities = true
@@ -170,16 +205,80 @@ final class LiveActivityCoordinator {
         }
     }
 
+    // MARK: - Debounced & Coalesced Activity Updates
+
+    private func scheduleDebouncedVolumeUpdate(
+        id: String,
+        state: OrchardRemoteAttributes.ContentState
+    ) {
+        volumeDebounceTask?.cancel()
+        volumeDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.volumeDebounceNanoseconds)
+            guard !Task.isCancelled, let self, self.currentActivityID == id else { return }
+            self.volumeDebounceTask = nil
+            self.commitActivityUpdate(id: id, state: state, at: Date())
+        }
+    }
+
+    private func commitActivityUpdate(
+        id: String,
+        state: OrchardRemoteAttributes.ContentState,
+        at now: Date
+    ) {
+        lastPushedState = state
+        lastPushDate = now
+        pendingUpdateState = (id, state)
+
+        guard inFlightUpdateTask == nil else { return }
+        inFlightUpdateTask = Task { @MainActor [weak self] in
+            while let self, let next = self.pendingUpdateState {
+                self.pendingUpdateState = nil
+                let outcome = await Task.detached {
+                    await Self.updateActivity(id: next.id, state: next.state)
+                }.value
+                if outcome == .dismissed && self.currentActivityID == next.id {
+                    if let key = self.currentSessionKey {
+                        self.dismissedSessionKey = key
+                    }
+                    self.currentActivityID = nil
+                    self.currentDeviceName = nil
+                    self.currentSessionKey = nil
+                    self.lastPushedState = nil
+                } else if outcome == .missingOrEnded && self.currentActivityID == next.id {
+                    self.currentActivityID = nil
+                    self.currentDeviceName = nil
+                    self.currentSessionKey = nil
+                    self.lastPushedState = nil
+                }
+            }
+            self?.inFlightUpdateTask = nil
+        }
+    }
+
     // MARK: - Nonisolated ActivityKit Operations (Swift 6 Region-Safe)
+
+    private enum UpdateOutcome: Sendable {
+        case updated
+        case dismissed
+        case missingOrEnded
+    }
 
     nonisolated private static func updateActivity(
         id: String,
         state: OrchardRemoteAttributes.ContentState
-    ) async {
+    ) async -> UpdateOutcome {
         guard let activity = Activity<OrchardRemoteAttributes>.activities.first(where: { $0.id == id }) else {
-            return
+            return .missingOrEnded
         }
-        await activity.update(ActivityContent(state: state, staleDate: nil))
+        switch activity.activityState {
+        case .dismissed:
+            return .dismissed
+        case .ended:
+            return .missingOrEnded
+        default:
+            await activity.update(ActivityContent(state: state, staleDate: nil))
+            return .updated
+        }
     }
 
     nonisolated private static func endActivities(matching ids: Set<String>?) async {
@@ -191,16 +290,22 @@ final class LiveActivityCoordinator {
         }
     }
 
-    // MARK: - Update Throttling
+    // MARK: - Update Classification & Throttling
 
-    private func shouldPushUpdate(
+    private enum UpdateUrgency {
+        case skip
+        case debouncedVolume
+        case immediate
+    }
+
+    private func classifyUpdate(
         from previous: OrchardRemoteAttributes.ContentState?,
         to next: OrchardRemoteAttributes.ContentState,
         now: Date
-    ) -> Bool {
-        guard let previous else { return true }
+    ) -> UpdateUrgency {
+        guard let previous else { return .immediate }
 
-        // Push immediately whenever user-visible metadata, playback state, or audio state changes.
+        // Push immediately whenever user-visible metadata, playback state, or mute changes.
         if previous.tierRaw != next.tierRaw ||
             previous.appName != next.appName ||
             previous.title != next.title ||
@@ -209,19 +314,22 @@ final class LiveActivityCoordinator {
             previous.canSeek != next.canSeek ||
             abs(previous.playbackSpeed - next.playbackSpeed) > 0.05 ||
             previous.durationMs != next.durationMs ||
-            previous.volumeLevel != next.volumeLevel ||
-            previous.volumeMax != next.volumeMax ||
             previous.isMuted != next.isMuted {
-            return true
+            return .immediate
+        }
+
+        // Coalesce continuous volume steps so rapid button holds push once after settling.
+        if previous.volumeLevel != next.volumeLevel || previous.volumeMax != next.volumeMax {
+            return .debouncedVolume
         }
 
         // For steady VOD playback, avoid redundant pushes; only sync significant seeks/drift.
-        guard next.hasDeterminateProgress else { return false }
+        guard next.hasDeterminateProgress else { return .skip }
         let elapsedSinceLastPush = now.timeIntervalSince(lastPushDate)
-        guard elapsedSinceLastPush >= 1.5 else { return false }
+        guard elapsedSinceLastPush >= 1.5 else { return .skip }
 
         let projectedPreviousMs = previous.projectedPositionMs(at: now)
         let driftMs = abs(next.positionMs - projectedPreviousMs)
-        return driftMs >= 3_000
+        return driftMs >= 3_000 ? .immediate : .skip
     }
 }

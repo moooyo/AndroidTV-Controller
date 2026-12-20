@@ -60,9 +60,13 @@ final class RemoteViewModel {
     var isKeyboardPresented: Bool = false
     var keyboardText: String = ""
 
-    // Floating Apple-style side volume HUD
+    // Floating Apple-style side volume HUD & ACK-driven single-flight volume sync
     var showVolumeHUD: Bool = false
+    private(set) var hudVolumeLevel: Int = 0
+    private(set) var hudIsMuted: Bool = false
     private var volumeHUDTask: Task<Void, Never>?
+    @ObservationIgnored private var volumeSync = VolumeSyncStateMachine()
+    @ObservationIgnored private var volumeInFlightTimeoutTask: Task<Void, Never>?
 
     // Pairing flow state
     var pairingState: PairingState = .idle
@@ -171,6 +175,9 @@ final class RemoteViewModel {
         hardwareVolume.onVolumeStep = { [weak self] direction in
             self?.handleHardwareVolumeStep(direction)
         }
+        remoteClient.onVolumeConfirmation = { [weak self] level, maxLevel, muted in
+            self?.handleTVVolumeConfirmation(level: level, max: maxLevel, muted: muted)
+        }
 
         if let profile = pairedProfile {
             connectUsingProfile(profile)
@@ -184,12 +191,15 @@ final class RemoteViewModel {
         switch phase {
         case .active:
             isAppActive = true
+            HapticsEngine.shared.prepare()
+            liveActivityCoordinator.refreshAuthorizationCache()
             syncHardwareVolumeState()
             reconnectAll()
             reconcileObservedState()
         case .inactive, .background:
             isAppActive = false
             hardwareVolume.stop()
+            resetVolumeSyncState()
             syncLiveActivity()
         @unknown default:
             break
@@ -590,6 +600,7 @@ final class RemoteViewModel {
 
     func toggleMute() {
         HapticsEngine.shared.heavyPulse()
+        resetVolumeSyncState()
         sendKey(.volumeMute)
         presentVolumeHUD()
     }
@@ -677,24 +688,132 @@ final class RemoteViewModel {
         Task { try? await remoteClient.sendKey(key, direction: .short) }
     }
 
-    // MARK: - Hardware Volume Interception
+    // MARK: - Hardware Volume Interception & Interactive HUD Sync
 
     private func handleHardwareVolumeStep(_ direction: HardwareVolumeController.Direction) {
         HapticsEngine.shared.navigationTick(intensity: 0.42)
-        sendKey(direction == .up ? .volumeUp : .volumeDown)
+        ensureVolumeSyncBaseline()
+        let syncDir: VolumeStepDirection = (direction == .up) ? .up : .down
+        let keyToDispatch = volumeSync.applyHardwareStep(syncDir)
+        syncDisplayedVolumeFromStateMachine()
         presentVolumeHUD()
+        if let keyToDispatch {
+            dispatchSingleFlightVolumeKey(keyToDispatch)
+        }
+    }
+
+    func handleVolumeHUDDragChanged(level: Int) {
+        ensureVolumeSyncBaseline()
+        let previousDisplayed = volumeSync.displayedLevel
+        let keyToDispatch = volumeSync.applyAbsoluteTarget(level, isDragging: true)
+        syncDisplayedVolumeFromStateMachine()
+        if volumeSync.displayedLevel != previousDisplayed {
+            HapticsEngine.shared.navigationTick(intensity: 0.38)
+        }
+        volumeHUDTask?.cancel()
+        volumeHUDTask = nil
+        if !showVolumeHUD {
+            withAnimation(.easeOut(duration: 0.16)) {
+                showVolumeHUD = true
+            }
+        }
+        if let keyToDispatch {
+            dispatchSingleFlightVolumeKey(keyToDispatch)
+        }
+    }
+
+    func handleVolumeHUDDragEnded() {
+        let keyToDispatch = volumeSync.endDragging()
+        syncDisplayedVolumeFromStateMachine()
+        if let keyToDispatch {
+            dispatchSingleFlightVolumeKey(keyToDispatch)
+        }
+        scheduleVolumeHUDHide()
+    }
+
+    private func handleTVVolumeConfirmation(level: Int, max: Int, muted: Bool) {
+        volumeInFlightTimeoutTask?.cancel()
+        volumeInFlightTimeoutTask = nil
+        let nextKey = volumeSync.receiveConfirmation(level: level, max: max, muted: muted)
+        syncDisplayedVolumeFromStateMachine()
+        if let nextKey {
+            dispatchSingleFlightVolumeKey(nextKey)
+        }
+    }
+
+    private func dispatchSingleFlightVolumeKey(_ key: RemoteKeyCode) {
+        volumeInFlightTimeoutTask?.cancel()
+        volumeInFlightTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.volumeInFlightTimeoutTask = nil
+            let nextKey = self.volumeSync.handleInFlightTimeout()
+            self.syncDisplayedVolumeFromStateMachine()
+            if let nextKey {
+                self.dispatchSingleFlightVolumeKey(nextKey)
+            }
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.remoteClient.sendKey(key, direction: .short)
+            } catch {
+                self.resetVolumeSyncState()
+            }
+        }
+    }
+
+    private func ensureVolumeSyncBaseline() {
+        if volumeSync.maxLevel == 0 && remoteClient.volumeMax > 0 {
+            volumeSync.syncBaseline(
+                level: remoteClient.volumeLevel,
+                max: remoteClient.volumeMax,
+                muted: remoteClient.isMuted
+            )
+        }
+    }
+
+    private func syncDisplayedVolumeFromStateMachine() {
+        let nextLevel = volumeSync.displayedLevel
+        let nextMuted = volumeSync.displayedMuted
+        if hudVolumeLevel != nextLevel {
+            hudVolumeLevel = nextLevel
+        }
+        if hudIsMuted != nextMuted {
+            hudIsMuted = nextMuted
+        }
+    }
+
+    private func resetVolumeSyncState() {
+        volumeInFlightTimeoutTask?.cancel()
+        volumeInFlightTimeoutTask = nil
+        volumeSync.reset()
+        volumeSync.syncBaseline(
+            level: remoteClient.volumeLevel,
+            max: remoteClient.volumeMax,
+            muted: remoteClient.isMuted
+        )
+        syncDisplayedVolumeFromStateMachine()
     }
 
     private func presentVolumeHUD() {
-        withAnimation(.easeOut(duration: 0.16)) {
-            showVolumeHUD = true
+        if !showVolumeHUD {
+            withAnimation(.easeOut(duration: 0.16)) {
+                showVolumeHUD = true
+            }
         }
+        if !volumeSync.isDragging {
+            scheduleVolumeHUDHide()
+        }
+    }
+
+    private func scheduleVolumeHUDHide() {
         volumeHUDTask?.cancel()
-        volumeHUDTask = Task { @MainActor in
+        volumeHUDTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let self, !self.volumeSync.isDragging else { return }
             withAnimation(.easeIn(duration: 0.22)) {
-                showVolumeHUD = false
+                self.showVolumeHUD = false
             }
         }
     }

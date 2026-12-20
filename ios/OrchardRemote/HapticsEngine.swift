@@ -9,6 +9,7 @@ final class HapticsEngine {
 
     private var engine: CHHapticEngine?
     private var isEngineRunning: Bool = false
+    private var isEngineStarting: Bool = false
     private var cachedPlayers: [PlayerPreset: CHHapticPatternPlayer] = [:]
 
     private let selectionGenerator = UISelectionFeedbackGenerator()
@@ -50,12 +51,10 @@ final class HapticsEngine {
         if engine == nil {
             prepareEngine()
         } else if !isEngineRunning {
-            startEngineIfNeeded()
+            startEngineAsync()
         }
-        if engine == nil {
-            selectionGenerator.prepare()
-            lightImpact.prepare()
-        }
+        selectionGenerator.prepare()
+        lightImpact.prepare()
     }
 
     private func prepareEngine() {
@@ -66,59 +65,62 @@ final class HapticsEngine {
             newEngine.stoppedHandler = { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.isEngineRunning = false
+                    self?.isEngineStarting = false
                 }
             }
             newEngine.resetHandler = { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.isEngineRunning = false
+                    self.isEngineStarting = false
                     self.cachedPlayers.removeAll()
-                    self.startEngineIfNeeded()
+                    self.startEngineAsync()
                 }
             }
             engine = newEngine
             cachedPlayers.removeAll()
-            startEngineIfNeeded()
+            startEngineAsync()
         } catch {
             engine = nil
             isEngineRunning = false
+            isEngineStarting = false
             cachedPlayers.removeAll()
         }
     }
 
-    @discardableResult
-    private func startEngineIfNeeded() -> Bool {
-        guard let engine else { return false }
-        if isEngineRunning { return true }
-        do {
-            try engine.start()
-            isEngineRunning = true
-            return true
-        } catch {
-            isEngineRunning = false
-            return false
+    /// Starts CoreHaptics asynchronously so the main thread is never blocked by synchronous
+    /// `CHHapticEngine.start()` IPC after auto-shutdown.
+    private func startEngineAsync() {
+        guard let engine, !isEngineRunning, !isEngineStarting else { return }
+        isEngineStarting = true
+        engine.start { [weak self] error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isEngineStarting = false
+                self.isEngineRunning = (error == nil)
+            }
         }
     }
 
-    /// Subtle mechanical notch for touchpad navigation and blind-scrub ticks.
+    /// Subtle mechanical notch for touchpad navigation, volume steps, and blind-scrub ticks.
     func navigationTick(intensity: Float = 0.55) {
         guard isEnabled else { return }
         let preset: PlayerPreset = intensity <= 0.45 ? .fastTick : .navTick
-        if playPreset(preset) { return }
+        if playPresetIfReady(preset) { return }
         selectionGenerator.selectionChanged()
     }
 
     /// Crisp tactile confirmation for Select / Play-Pause / action buttons.
     func buttonClick() {
         guard isEnabled else { return }
-        if playPreset(.buttonClick) { return }
+        if playPresetIfReady(.buttonClick) { return }
         lightImpact.impactOccurred()
     }
 
     /// Deeper pulse for long-press / power / mute.
     func heavyPulse() {
         guard isEnabled else { return }
-        if playPreset(.heavyPulse) { return }
+        if playPresetIfReady(.heavyPulse) { return }
         mediumImpact.impactOccurred()
     }
 
@@ -132,9 +134,14 @@ final class HapticsEngine {
         notificationGenerator.notificationOccurred(.error)
     }
 
-    private func playPreset(_ preset: PlayerPreset) -> Bool {
+    private func playPresetIfReady(_ preset: PlayerPreset) -> Bool {
         guard let engine else { return false }
-        guard startEngineIfNeeded() else { return false }
+        guard isEngineRunning else {
+            // Warm CoreHaptics asynchronously while falling back immediately to UIKit haptics
+            // so the first tap after idle never hitches the main thread.
+            startEngineAsync()
+            return false
+        }
 
         do {
             let player: CHHapticPatternPlayer
@@ -157,27 +164,12 @@ final class HapticsEngine {
             try player.start(atTime: CHHapticTimeImmediate)
             return true
         } catch {
-            // Engine may have auto-shutdown before stoppedHandler fired; retry once after restart.
+            // Engine auto-shut down before stoppedHandler fired; restart asynchronously and
+            // let the caller fall back to UIKit haptics with zero main-thread block.
             isEngineRunning = false
             cachedPlayers.removeValue(forKey: preset)
-            guard startEngineIfNeeded() else { return false }
-            do {
-                let event = CHHapticEvent(
-                    eventType: .hapticTransient,
-                    parameters: [
-                        CHHapticEventParameter(parameterID: .hapticIntensity, value: preset.intensity),
-                        CHHapticEventParameter(parameterID: .hapticSharpness, value: preset.sharpness)
-                    ],
-                    relativeTime: 0
-                )
-                let pattern = try CHHapticPattern(events: [event], parameters: [])
-                let created = try engine.makePlayer(with: pattern)
-                cachedPlayers[preset] = created
-                try created.start(atTime: CHHapticTimeImmediate)
-                return true
-            } catch {
-                return false
-            }
+            startEngineAsync()
+            return false
         }
     }
 }
