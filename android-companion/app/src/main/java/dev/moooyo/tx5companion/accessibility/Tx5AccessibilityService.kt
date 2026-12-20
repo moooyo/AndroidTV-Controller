@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -59,8 +61,9 @@ object AccessibilitySignals {
 
 class Tx5AccessibilityService : AccessibilityService() {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var lastTitleExtractElapsedMs: Long = 0L
-    private var lastImeRefreshElapsedMs: Long = 0L
+    private var pendingTitleExtractRunnable: Runnable? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -86,7 +89,6 @@ class Tx5AccessibilityService : AccessibilityService() {
                 AccessibilityEvent.TYPE_WINDOWS_CHANGED -> handleWindowsChanged()
                 AccessibilityEvent.TYPE_VIEW_FOCUSED -> handleViewFocused(event)
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> handleViewTextChanged(event)
-                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> handleWindowContentChanged(event)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Ignored accessibility event error", e)
@@ -94,16 +96,19 @@ class Tx5AccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        cancelPendingTitleExtract()
         AccessibilitySignals.resetTransient()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        cancelPendingTitleExtract()
         clearActiveInstanceIfMatches(this)
         AccessibilitySignals.resetTransient()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        cancelPendingTitleExtract()
         clearActiveInstanceIfMatches(this)
         AccessibilitySignals.resetTransient()
         super.onDestroy()
@@ -144,14 +149,15 @@ class Tx5AccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val className = event.className?.toString().orEmpty()
 
-        // Ignore transient system overlays and soft keyboard windows so foreground app stays accurate
+        // Ignore transient system overlays (volume HUD, toasts) and soft keyboard windows so foreground app stays accurate.
+        // TYPE_WINDOWS_CHANGED already tracks TYPE_INPUT_METHOD visibility without redundant Binder IPC here.
         if (isIgnoredOverlayWindow(pkg, className)) {
-            refreshImeFocused()
             return
         }
 
         val previousPkg = AccessibilitySignals.currentForegroundPackage.value
         if (pkg != previousPkg) {
+            cancelPendingTitleExtract()
             AccessibilitySignals.updateForegroundPackage(pkg)
             AccessibilitySignals.updateFallbackTitle(null)
             lastTitleExtractElapsedMs = 0L
@@ -161,6 +167,7 @@ class Tx5AccessibilityService : AccessibilityService() {
 
         if (TitleExtractor.supportsFallbackTitle(pkg)) {
             maybeExtractFallbackTitle(pkg)
+            scheduleDelayedFallbackTitleExtract(pkg, delayMs = 650L, retryIfEmpty = true)
         }
     }
 
@@ -169,29 +176,26 @@ class Tx5AccessibilityService : AccessibilityService() {
     }
 
     private fun handleViewFocused(event: AccessibilityEvent) {
-        // Only treat TV as actively requesting text input when the soft keyboard (IME) window is actually visible.
-        // Resting D-pad focus on an EditText after dismissing the IME must NOT re-open the phone keyboard.
-        val imeVisible = isInputMethodWindowVisible()
-        AccessibilitySignals.updateImeFocused(imeVisible)
-        if (imeVisible) {
-            val source = try {
-                event.source
-            } catch (_: Exception) {
-                null
-            }
-            val text = if (source != null && isEditableNode(source)) {
-                extractEditableNodeText(source)
-            } else {
-                findEditableTargetNode()?.let { extractEditableNodeText(it) }
-            }
-            AccessibilitySignals.updateImeText(text)
+        // Fast O(1) guard: TYPE_WINDOWS_CHANGED maintains IME visibility, so everyday D-pad
+        // navigation incurs zero cross-process `windows` Binder IPC while the keyboard is closed.
+        if (!AccessibilitySignals.imeFocused.value) {
+            return
         }
+        val source = try {
+            event.source
+        } catch (_: Exception) {
+            null
+        }
+        val text = if (source != null && isEditableNode(source)) {
+            extractEditableNodeText(source)
+        } else {
+            findEditableTargetNode()?.let { extractEditableNodeText(it) }
+        }
+        AccessibilitySignals.updateImeText(text)
     }
 
     private fun handleViewTextChanged(event: AccessibilityEvent) {
-        val imeVisible = isInputMethodWindowVisible()
-        if (!imeVisible) {
-            AccessibilitySignals.updateImeFocused(false)
+        if (!AccessibilitySignals.imeFocused.value) {
             return
         }
         val source = try {
@@ -219,27 +223,23 @@ class Tx5AccessibilityService : AccessibilityService() {
         return node.text?.toString().orEmpty()
     }
 
-    private fun handleWindowContentChanged(event: AccessibilityEvent) {
-        if (AccessibilitySignals.currentForegroundPackage.value == null) {
-            refreshForegroundWindowIfNeeded(force = false)
-        }
-        // TYPE_WINDOWS_CHANGED / TYPE_WINDOW_STATE_CHANGED / TYPE_VIEW_FOCUSED already detect IME appearance.
-        // Only perform a throttled check while IME is currently marked visible so we catch silent dismissals
-        // without polling `windows` or walking the view tree every 300ms during normal video playback.
-        if (AccessibilitySignals.imeFocused.value) {
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastImeRefreshElapsedMs >= IME_DISMISS_CHECK_THROTTLE_MS) {
-                lastImeRefreshElapsedMs = now
-                if (!isInputMethodWindowVisible()) {
-                    AccessibilitySignals.updateImeFocused(false)
-                }
+    private fun scheduleDelayedFallbackTitleExtract(pkg: String, delayMs: Long, retryIfEmpty: Boolean) {
+        cancelPendingTitleExtract()
+        val runnable = Runnable {
+            pendingTitleExtractRunnable = null
+            if (AccessibilitySignals.currentForegroundPackage.value != pkg) return@Runnable
+            maybeExtractFallbackTitle(pkg)
+            if (retryIfEmpty && AccessibilitySignals.fallbackTitle.value == null) {
+                scheduleDelayedFallbackTitleExtract(pkg, delayMs = 1500L, retryIfEmpty = false)
             }
         }
-        val activePkg = AccessibilitySignals.currentForegroundPackage.value
-            ?: event.packageName?.toString()
-        if (activePkg != null && TitleExtractor.supportsFallbackTitle(activePkg)) {
-            maybeExtractFallbackTitle(activePkg)
-        }
+        pendingTitleExtractRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun cancelPendingTitleExtract() {
+        pendingTitleExtractRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingTitleExtractRunnable = null
     }
 
     private fun refreshForegroundWindowIfNeeded(force: Boolean) {
@@ -526,7 +526,6 @@ class Tx5AccessibilityService : AccessibilityService() {
         private const val TAG = "Tx5Accessibility"
         private const val TITLE_EXTRACT_THROTTLE_MS = 1500L
         private const val TITLE_REFRESH_THROTTLE_MS = 4000L
-        private const val IME_DISMISS_CHECK_THROTTLE_MS = 500L
         private const val MAX_TRAVERSAL_DEPTH = 16
         private const val MAX_NODES_VISITED = 200
 
