@@ -89,10 +89,11 @@ struct SideVolumeHUDView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             ZStack(alignment: .bottom) {
-                // Pure GPU-composited dark smoked pill matching iOS SBVolumeHUDView on OLED
-                // without per-frame UIVisualEffectView live blur recomputation during 120Hz animations.
+                // Separate shadow backdrop so CoreAnimation does not re-rasterize the drop shadow
+                // on every 120Hz frame while the inner white fill glides.
                 Capsule()
                     .fill(Color(white: 0.20, opacity: 0.88))
+                    .shadow(color: .black.opacity(0.62), radius: 14, x: 0, y: 4)
 
                 // Track-layer speaker glyph (visible in light tint when fill is below icon)
                 if effectiveStage == .expanded {
@@ -100,20 +101,13 @@ struct SideVolumeHUDView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.72)))
                 }
 
-                // Pure white active fill + pixel-accurate color-inverted speaker glyph clipped to fill height
-                ZStack(alignment: .bottom) {
-                    Rectangle()
-                        .fill(Color.white)
-
-                    if effectiveStage == .expanded {
-                        speakerGlyph(color: Color(white: 0.12))
-                    }
-                }
-                .frame(width: renderedWidth, height: max(0, renderedHeight * fillFraction), alignment: .bottom)
-                .clipped()
-                .animation(
-                    isDragging ? nil : .spring(response: 0.21, dampingFraction: 1.0),
-                    value: fillFraction
+                // Pure white active fill driven on its own independent animation domain so
+                // width morphing (14pt -> 7pt) and fill gliding never fight each other.
+                VolumeFillLayer(
+                    fillFraction: fillFraction,
+                    isDragging: isDragging,
+                    showInvertedGlyph: effectiveStage == .expanded,
+                    speakerSymbolName: speakerSymbolName
                 )
             }
             .frame(width: renderedWidth, height: renderedHeight)
@@ -125,10 +119,9 @@ struct SideVolumeHUDView: View {
                         lineWidth: 0.5
                     )
             )
-            .shadow(color: .black.opacity(0.62), radius: 14, x: 0, y: 4)
             .offset(y: verticalShift)
             .padding(.leading, 6)
-            .animation(.spring(response: 0.26, dampingFraction: 0.78), value: effectiveStage)
+            .animation(.spring(response: 0.26, dampingFraction: 0.80), value: effectiveStage)
             .animation(isDragging ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: overscroll)
         }
         .frame(width: touchWidth, height: touchHeight, alignment: .leading)
@@ -189,7 +182,8 @@ struct SideVolumeHUDView: View {
         Image(systemName: speakerSymbolName)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(color)
-            .frame(width: renderedWidth, height: 22)
+            .frame(maxWidth: .infinity)
+            .frame(height: 22)
             .padding(.bottom, 7)
             .contentTransition(.symbolEffect(.replace))
     }
@@ -197,5 +191,42 @@ struct SideVolumeHUDView: View {
     private func rubberBand(_ distance: CGFloat, limit: CGFloat) -> CGFloat {
         guard distance > 0 else { return 0 }
         return limit * (1.0 - exp(-distance / (limit * 2.4)))
+    }
+}
+
+/// Isolated fill subview so fill level interpolation (matched to iOS's ~90ms hardware repeat rate)
+/// runs independently from the outer capsule's stage width animation without competing frame updates.
+private struct VolumeFillLayer: View {
+    let fillFraction: CGFloat
+    let isDragging: Bool
+    let showInvertedGlyph: Bool
+    let speakerSymbolName: String
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                Color.clear
+                ZStack(alignment: .bottom) {
+                    Rectangle()
+                        .fill(Color.white)
+
+                    if showInvertedGlyph {
+                        Image(systemName: speakerSymbolName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(white: 0.12))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                            .padding(.bottom, 7)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                }
+                .frame(width: geo.size.width, height: max(0, geo.size.height * fillFraction), alignment: .bottom)
+                .clipped()
+                .animation(
+                    isDragging ? nil : .spring(response: 0.115, dampingFraction: 1.0),
+                    value: fillFraction
+                )
+            }
+        }
     }
 }

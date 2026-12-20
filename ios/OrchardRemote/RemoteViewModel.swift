@@ -74,6 +74,8 @@ final class RemoteViewModel {
     @ObservationIgnored private var directVolumeInFlight: Bool = false
     @ObservationIgnored private var directVolumeTask: Task<Void, Never>?
     @ObservationIgnored private var directVolumeGuardUntil: Date = .distantPast
+    @ObservationIgnored private var lastHardwareVolumeStepAt: TimeInterval = 0
+    @ObservationIgnored private var lastHardwareVolumeDirection: HardwareVolumeController.Direction?
 
     // Pairing flow state
     var pairingState: PairingState = .idle
@@ -729,11 +731,19 @@ final class RemoteViewModel {
     }
 
     private func handleHardwareVolumeStep(_ direction: HardwareVolumeController.Direction) {
-        HapticsEngine.shared.navigationTick(intensity: 0.42)
+        let now = Date().timeIntervalSinceReferenceDate
+        let isRapidHoldRepeat = (lastHardwareVolumeDirection == direction) && (now - lastHardwareVolumeStepAt < 0.15)
+        lastHardwareVolumeStepAt = now
+        lastHardwareVolumeDirection = direction
+
         if canUseDirectCompanionVolume {
             let maxVol = knownVolumeMax
             let base = directVolumeTarget ?? hudVolumeLevel
             let next = min(maxVol, max(0, base + (direction == .up ? 1 : -1)))
+            let hitBoundary = (next == 0 || next == maxVol) && next != base
+            if !isRapidHoldRepeat || hitBoundary {
+                HapticsEngine.shared.navigationTick(intensity: hitBoundary ? 0.58 : 0.40)
+            }
             directVolumeTarget = next
             if hudVolumeLevel != next { hudVolumeLevel = next }
             if next > 0 && hudIsMuted { hudIsMuted = false }
@@ -742,6 +752,9 @@ final class RemoteViewModel {
             return
         }
 
+        if !isRapidHoldRepeat {
+            HapticsEngine.shared.navigationTick(intensity: 0.40)
+        }
         ensureVolumeSyncBaseline()
         let syncDir: VolumeStepDirection = (direction == .up) ? .up : .down
         let keyToDispatch = volumeSync.applyHardwareStep(syncDir)
@@ -856,6 +869,9 @@ final class RemoteViewModel {
             companionVolumeMax = max
         }
         volumeSync.syncBaseline(level: level, max: max, muted: muted)
+        if liveActivityCoordinator.isActive {
+            syncLiveActivity()
+        }
         if directVolumeInFlight || pendingDirectVolumeTarget != nil || volumeSync.isDragging || Date() < directVolumeGuardUntil {
             return
         }
@@ -866,6 +882,9 @@ final class RemoteViewModel {
     private func handleTVVolumeConfirmation(level: Int, max: Int, muted: Bool) {
         volumeInFlightTimeoutTask?.cancel()
         volumeInFlightTimeoutTask = nil
+        if liveActivityCoordinator.isActive {
+            syncLiveActivity()
+        }
         if directVolumeInFlight || pendingDirectVolumeTarget != nil || Date() < directVolumeGuardUntil {
             // While direct Companion set_volume is driving the TV, keep baseline updated without
             // letting delayed Remote v2 notifications snap the 120Hz HUD backward.
@@ -1262,16 +1281,15 @@ final class RemoteViewModel {
     }
 
     private func reconcileObservedState() {
-        // Touch all reactive dependencies up front so `withObservationTracking` registers every source.
+        // Touch non-volume reactive dependencies up front so `withObservationTracking` registers them.
+        // Volume updates are handled directly in `handleTVVolumeConfirmation` / `handleCompanionVolumeConfirmation`
+        // so high-frequency volume holds never re-run IME/artwork/state reconciliation on the main thread.
         _ = pairedProfile
         _ = companionClient?.connectionState
         let np = nowPlaying
         _ = remoteClient.imeActive
         let currentImeGen = remoteClient.imeShowGeneration
         _ = remoteClient.imeText
-        _ = remoteClient.volumeLevel
-        _ = remoteClient.volumeMax
-        _ = remoteClient.isMuted
 
         if isAppActive {
             let now = Date()
