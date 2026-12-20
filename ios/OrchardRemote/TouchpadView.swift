@@ -70,8 +70,9 @@ private struct TouchpadGestureCanvas: View {
     @State private var isLongPressing = false
     @State private var longPressTask: Task<Void, Never>?
 
-    private let baseStepDistance: CGFloat = 44
+    private let baseStepDistance: CGFloat = 38
     private let fastStepDistance: CGFloat = 24
+    private let tapMaxDistance: CGFloat = 16
     private let longPressDelayNs: UInt64 = 380_000_000
 
     private static let touchGlowGradient = RadialGradient(
@@ -168,23 +169,24 @@ private struct TouchpadGestureCanvas: View {
             onSelectLongPressEnd()
             HapticsEngine.shared.navigationTick(intensity: 0.35)
         } else if !hasSwiped {
-            let predDx = value.predictedEndTranslation.width
-            let predDy = value.predictedEndTranslation.height
-            let dist = hypot(value.translation.width, value.translation.height)
-            let predDist = hypot(predDx, predDy)
+            let dx = value.translation.width
+            let dy = value.translation.height
+            let dist = hypot(dx, dy)
 
-            if dist > 18 && predDist > 110 {
+            if dist <= tapMaxDistance {
+                HapticsEngine.shared.buttonClick()
+                onSelectTap()
+            } else {
+                // Eliminate the previous 18–44pt dead zone: every deliberate short swipe
+                // exceeding tap jitter reliably triggers one directional navigation step.
                 let direction: RemoteNavDirection
-                if abs(predDx) > abs(predDy) {
-                    direction = predDx > 0 ? .right : .left
+                if abs(dx) > abs(dy) {
+                    direction = dx > 0 ? .right : .left
                 } else {
-                    direction = predDy > 0 ? .down : .up
+                    direction = dy > 0 ? .down : .up
                 }
                 HapticsEngine.shared.navigationTick(intensity: 0.45)
                 onNavigate(direction)
-            } else if dist <= 18 {
-                HapticsEngine.shared.buttonClick()
-                onSelectTap()
             }
         }
 

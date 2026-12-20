@@ -66,6 +66,8 @@ public final class ATVRemoteClient {
     private var sessionTask: Task<Void, Never>?
     private var generation: UInt64 = 0
     private var handshakeCompleted: Bool = false
+    private var lastActivityAt: Date = .distantPast
+    private var readyWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
 
     private static let backoffDelaysSeconds: [UInt64] = [1, 2, 4, 8, 15, 30]
 
@@ -105,14 +107,21 @@ public final class ATVRemoteClient {
         transport = nil
         handshakeCompleted = false
         connectionState = .disconnected
+        resolveReadyWaiters(false)
     }
 
     /// Immediately resets any exponential backoff timer and reconnects (ideal when returning to foreground).
-    public func reconnectNow() {
+    /// When the app resumes after being suspended for >6s, forces a fresh TLS session instead of trusting
+    /// a potentially half-open zombie TCP socket that would silently drop the first remote tap.
+    public func reconnectNow(staleThresholdSeconds: TimeInterval = 6.0) {
         guard shouldStayConnected, targetHost != nil, identity != nil else { return }
         switch connectionState {
-        case .connected, .connecting:
+        case .connecting:
             return
+        case .connected:
+            if Date().timeIntervalSince(lastActivityAt) > staleThresholdSeconds {
+                startSessionLoop(initialAttempt: 0)
+            }
         case .disconnected, .reconnecting, .needsPairing:
             startSessionLoop(initialAttempt: 0)
         }
@@ -124,7 +133,31 @@ public final class ATVRemoteClient {
         let message = RemoteMessage(
             remoteKeyInject: RemoteKeyInject(keyCode: key, direction: direction)
         )
-        try await sendMessage(message)
+        guard direction == .short else {
+            try await sendMessage(message)
+            return
+        }
+
+        if connectionState != .connected {
+            reconnectNow(staleThresholdSeconds: 0)
+            guard await waitForConnected(timeoutNanoseconds: 700_000_000) else {
+                throw RemoteClientError.notConnected
+            }
+        }
+
+        do {
+            try await sendMessage(message)
+        } catch RemoteClientError.sendFailed, RemoteClientError.notConnected {
+            // Recover transparently from a dead/zombie socket on the first tap after wake.
+            guard shouldStayConnected, targetHost != nil, identity != nil else {
+                throw RemoteClientError.notConnected
+            }
+            startSessionLoop(initialAttempt: 0)
+            guard await waitForConnected(timeoutNanoseconds: 700_000_000) else {
+                throw RemoteClientError.notConnected
+            }
+            try await sendMessage(message)
+        }
     }
 
     public func sendLongPressStart(_ key: RemoteKeyCode) async throws {
@@ -233,6 +266,7 @@ public final class ATVRemoteClient {
                     transport = nil
                     connectionState = .needsPairing
                     shouldStayConnected = false
+                    resolveReadyWaiters(false)
                     return
                 }
             }
@@ -270,6 +304,8 @@ public final class ATVRemoteClient {
     }
 
     private func handleIncomingMessage(_ message: RemoteMessage, on connection: FramedTLSConnection) async throws {
+        lastActivityAt = Date()
+
         if let configure = message.remoteConfigure {
             tvDeviceInfo = configure.deviceInfo
             let reply = RemoteMessage(
@@ -283,6 +319,7 @@ public final class ATVRemoteClient {
             try await connection.sendFrame(reply.encode())
             handshakeCompleted = true
             connectionState = .connected
+            resolveReadyWaiters(true)
         }
 
         if let ping = message.remotePingRequest {
@@ -334,6 +371,29 @@ public final class ATVRemoteClient {
                 if imeActive { imeActive = false }
                 if !imeText.isEmpty { imeText = "" }
             }
+        }
+    }
+
+    private func waitForConnected(timeoutNanoseconds: UInt64) async -> Bool {
+        if case .connected = connectionState { return true }
+        guard shouldStayConnected, targetHost != nil, identity != nil else { return false }
+
+        let waiterID = UUID()
+        return await withCheckedContinuation { continuation in
+            readyWaiters[waiterID] = continuation
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+                guard let self, let pending = self.readyWaiters.removeValue(forKey: waiterID) else { return }
+                pending.resume(returning: self.connectionState == .connected)
+            }
+        }
+    }
+
+    private func resolveReadyWaiters(_ connected: Bool) {
+        let waiters = readyWaiters.values
+        readyWaiters.removeAll()
+        for continuation in waiters {
+            continuation.resume(returning: connected)
         }
     }
 

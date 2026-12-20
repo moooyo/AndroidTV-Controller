@@ -71,6 +71,7 @@ public final class CompanionClient {
     private var pingTask: Task<Void, Never>?
     private var shouldStayConnected: Bool = false
     private var generation: UInt64 = 0
+    private var lastActivityAt: Date = .distantPast
 
     private static let backoffDelaysSeconds: [UInt64] = [1, 2, 4, 8, 15, 30]
     private static let keepaliveIntervalSeconds: UInt64 = 15
@@ -426,11 +427,15 @@ public final class CompanionClient {
         connectionState = .disconnected
     }
 
-    public func reconnectWebSocketNow() {
+    public func reconnectWebSocketNow(staleThresholdSeconds: TimeInterval = 18.0) {
         guard shouldStayConnected else { return }
         switch connectionState {
-        case .connected, .connecting:
+        case .connecting:
             return
+        case .connected:
+            if Date().timeIntervalSince(lastActivityAt) > staleThresholdSeconds {
+                startWebSocketLoop(initialAttempt: 0)
+            }
         case .disconnected, .reconnecting, .unauthorized:
             startWebSocketLoop(initialAttempt: 0)
         }
@@ -486,6 +491,7 @@ public final class CompanionClient {
                 while shouldStayConnected && generation == activeGen && !Task.isCancelled {
                     let message = try await task.receive()
                     receivedAnyMessage = true
+                    lastActivityAt = Date()
                     handleWebSocketMessage(message)
                 }
             } catch {
