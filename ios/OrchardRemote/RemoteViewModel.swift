@@ -111,6 +111,7 @@ final class RemoteViewModel {
 
     #if DEBUG
     var debugNowPlayingOverride: NowPlayingState?
+    var debugAppsOverride: [TVAppItem]?
     #endif
 
     var nowPlaying: NowPlayingState {
@@ -121,7 +122,10 @@ final class RemoteViewModel {
     }
 
     var tvApps: [TVAppItem] {
-        companionClient?.apps ?? []
+        #if DEBUG
+        if let debugAppsOverride { return debugAppsOverride }
+        #endif
+        return companionClient?.apps ?? []
     }
 
     var isPlayingMedia: Bool {

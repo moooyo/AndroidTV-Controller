@@ -1,6 +1,7 @@
 #if DEBUG
 import CompanionClient
 import SwiftUI
+import UIKit
 
 enum UIPreviewScene: String {
     case idle
@@ -59,8 +60,8 @@ struct DebugPreviewRootView: View {
                 tier: .session,
                 packageName: "com.edde746.plezy",
                 appName: "Plezy",
-                title: "英雄联盟：双城之战 • S2 E9",
-                subtitle: "指甲缝里的泥",
+                title: "Arcane • S2 E9 — The Dirt Under Your Nails",
+                subtitle: "Season 2 Finale",
                 isPlaying: true,
                 positionMs: 980_000,
                 bufferedPositionMs: 1_650_000,
@@ -73,7 +74,7 @@ struct DebugPreviewRootView: View {
                 canSkipPrevious: true,
                 canSetPlaybackSpeed: true,
                 queue: [
-                    MediaQueueItem(queueId: 1, title: "幕后花絮：皮尔特沃夫美术设定", subtitle: "12:04")
+                    MediaQueueItem(queueId: 1, title: "Behind the Scenes: Piltover Art Direction", subtitle: "12:04")
                 ],
                 timestampMs: Int64(Date().timeIntervalSince1970 * 1000)
             )
@@ -83,7 +84,7 @@ struct DebugPreviewRootView: View {
                 tier: .audioFallback,
                 packageName: "com.mystyle.purelive.tv",
                 appName: "PureLive",
-                title: "CCTV-5 体育赛事直播间",
+                title: "Championship Finals — Live Broadcast",
                 isPlaying: true,
                 isLive: true,
                 canSeek: false,
@@ -92,14 +93,30 @@ struct DebugPreviewRootView: View {
             )
         case .appsPopover:
             viewModel.debugNowPlayingOverride = .idle
+            let mockApps: [(pkg: String, label: String, symbol: String, top: UIColor, bottom: UIColor)] = [
+                ("com.google.android.youtube.tv", "YouTube", "play.rectangle.fill", UIColor(red: 0.96, green: 0.18, blue: 0.18, alpha: 1), UIColor(red: 0.68, green: 0.06, blue: 0.09, alpha: 1)),
+                ("com.edde746.plezy", "Plezy", "film.fill", UIColor(red: 0.95, green: 0.67, blue: 0.15, alpha: 1), UIColor(red: 0.72, green: 0.42, blue: 0.04, alpha: 1)),
+                ("dev.aaa1115910.bv2", "BV", "tv.fill", UIColor(red: 0.98, green: 0.45, blue: 0.60, alpha: 1), UIColor(red: 0.80, green: 0.22, blue: 0.42, alpha: 1)),
+                ("com.mystyle.purelive.tv", "PureLive", "dot.radiowaves.left.and.right", UIColor(red: 0.20, green: 0.65, blue: 0.98, alpha: 1), UIColor(red: 0.08, green: 0.36, blue: 0.78, alpha: 1)),
+                ("com.netflix.ninja", "Netflix", "sparkles.tv.fill", UIColor(red: 0.82, green: 0.10, blue: 0.12, alpha: 1), UIColor(red: 0.40, green: 0.03, blue: 0.05, alpha: 1)),
+                ("com.spotify.tv.android", "Spotify", "music.note", UIColor(red: 0.14, green: 0.82, blue: 0.42, alpha: 1), UIColor(red: 0.05, green: 0.48, blue: 0.22, alpha: 1))
+            ]
+            viewModel.debugAppsOverride = mockApps.map {
+                TVAppItem(packageName: $0.pkg, label: $0.label, iconUrl: "", isPreferred: true)
+            }
+            var icons: [String: UIImage] = [:]
+            for app in mockApps {
+                icons[app.pkg] = Self.renderMockAppIcon(symbol: app.symbol, topColor: app.top, bottomColor: app.bottom)
+            }
+            viewModel.appIcons = icons
             viewModel.isAppPopoverPresented = true
         case .infoSheet:
             viewModel.debugNowPlayingOverride = NowPlayingState(
                 tier: .session,
                 packageName: "com.edde746.plezy",
                 appName: "Plezy",
-                title: "英雄联盟：双城之战 • S2 E9",
-                subtitle: "指甲缝里的泥",
+                title: "Arcane • S2 E9 — The Dirt Under Your Nails",
+                subtitle: "Season 2 Finale",
                 isPlaying: true,
                 positionMs: 980_000,
                 bufferedPositionMs: 1_650_000,
@@ -112,17 +129,42 @@ struct DebugPreviewRootView: View {
                 canSkipPrevious: true,
                 canSetPlaybackSpeed: true,
                 queue: [
-                    MediaQueueItem(queueId: 1, title: "幕后花絮：皮尔特沃夫美术设定", subtitle: "12:04")
+                    MediaQueueItem(queueId: 1, title: "Behind the Scenes: Piltover Art Direction", subtitle: "12:04"),
+                    MediaQueueItem(queueId: 2, title: "Soundtrack Session: Orchestral Suite", subtitle: "08:42")
                 ],
                 timestampMs: Int64(Date().timeIntervalSince1970 * 1000)
+            )
+            viewModel.currentArtwork = Self.renderMockAppIcon(
+                symbol: "film.stack.fill",
+                topColor: UIColor(red: 0.25, green: 0.32, blue: 0.52, alpha: 1),
+                bottomColor: UIColor(red: 0.10, green: 0.13, blue: 0.24, alpha: 1)
             )
             viewModel.isMediaInfoPresented = true
         case .keyboard:
             viewModel.debugNowPlayingOverride = .idle
-            viewModel.keyboardText = "搜索 Apple TV 4K 评测"
+            viewModel.keyboardText = "4K HDR Nature Documentary"
             viewModel.isKeyboardPresented = true
         case .lockScreenWidgets:
             break
+        }
+    }
+
+    private static func renderMockAppIcon(symbol: String, topColor: UIColor, bottomColor: UIColor) -> UIImage {
+        let size = CGSize(width: 204, height: 204)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let colors = [topColor.cgColor, bottomColor.cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+            }
+            let config = UIImage.SymbolConfiguration(pointSize: 78, weight: .semibold)
+            if let sym = UIImage(systemName: symbol, withConfiguration: config)?
+                .withTintColor(.white, renderingMode: .alwaysOriginal) {
+                let symSize = sym.size
+                let origin = CGPoint(x: (size.width - symSize.width) / 2, y: (size.height - symSize.height) / 2)
+                sym.draw(at: origin)
+            }
         }
     }
 
@@ -132,7 +174,7 @@ struct DebugPreviewRootView: View {
         let vodState = OrchardRemoteAttributes.ContentState(
             tierRaw: "session",
             appName: "Plezy",
-            title: "英雄联盟：双城之战 • S2 E9",
+            title: "Arcane • S2 E9 — The Dirt Under Your Nails",
             isPlaying: false,
             isLive: false,
             canSeek: true,
@@ -148,7 +190,7 @@ struct DebugPreviewRootView: View {
         let liveState = OrchardRemoteAttributes.ContentState(
             tierRaw: "audio_fallback",
             appName: "PureLive",
-            title: "CCTV-5 体育赛事直播间",
+            title: "Championship Finals — Live Broadcast",
             isPlaying: true,
             isLive: true,
             canSeek: false,
@@ -189,7 +231,7 @@ struct DebugPreviewRootView: View {
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(.white.opacity(0.55))
                             }
-                            Text(verbatim: "英雄联盟：双城之战 • S2 E9")
+                            Text(verbatim: "Arcane • S2 E9 — The Dirt Under Your Nails")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
@@ -212,17 +254,17 @@ struct DebugPreviewRootView: View {
 
                 // Lock Screen Clock
                 VStack(spacing: 2) {
-                    Text(verbatim: "12月20日 星期日")
+                    Text(verbatim: "Sunday, Dec 20")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.8))
-                    Text(verbatim: "21:46")
+                    Text(verbatim: "9:41")
                         .font(.system(size: 64, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                 }
                 .padding(.vertical, 4)
 
                 // Real LockScreenRemoteView (VOD)
-                LockScreenRemoteView(deviceName: "TX5 客厅", state: vodState)
+                LockScreenRemoteView(deviceName: "Living Room TV", state: vodState)
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -230,7 +272,7 @@ struct DebugPreviewRootView: View {
                     )
 
                 // Real LockScreenRemoteView (PureLive + Muted)
-                LockScreenRemoteView(deviceName: "TX5 客厅", state: liveState)
+                LockScreenRemoteView(deviceName: "Living Room TV", state: liveState)
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
