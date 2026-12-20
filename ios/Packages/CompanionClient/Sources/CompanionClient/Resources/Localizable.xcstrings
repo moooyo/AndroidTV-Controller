@@ -1,0 +1,86 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Companion bearer token is required for this endpoint." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此接口需要媒体助手访问令牌。"
+          }
+        }
+      }
+    },
+    "Companion HTTP error %lld." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "媒体助手 HTTP 错误 %lld。"
+          }
+        }
+      }
+    },
+    "Companion HTTP error %lld: %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "媒体助手 HTTP 错误 %lld：%@。"
+          }
+        }
+      }
+    },
+    "Companion network error: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "媒体助手网络错误：%@"
+          }
+        }
+      }
+    },
+    "Companion pairing code is invalid or expired." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "媒体助手配对码无效或已过期。"
+          }
+        }
+      }
+    },
+    "Companion rejected bearer token (HTTP 401)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "媒体助手拒绝了访问令牌（HTTP 401）。"
+          }
+        }
+      }
+    },
+    "Failed to decode companion payload: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解析媒体助手响应数据失败：%@"
+          }
+        }
+      }
+    },
+    "Invalid companion URL: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无效的媒体助手地址：%@"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

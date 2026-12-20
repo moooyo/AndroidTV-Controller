@@ -1,0 +1,1088 @@
+import ATVRemoteKit
+import CompanionClient
+import Foundation
+import SwiftUI
+import UIKit
+
+@MainActor
+@Observable
+final class RemoteViewModel {
+    // MARK: - Sub-clients & Stores
+
+    let settings = AppSettingsStore()
+    let remoteClient = ATVRemoteClient(connectTimeout: 5.0)
+    let discovery = ATVDiscovery()
+    let companionDiscovery = CompanionDiscovery()
+    let hardwareVolume = HardwareVolumeController()
+    let liveActivityCoordinator = LiveActivityCoordinator()
+
+    private var companionClient: CompanionClient?
+    private var pairingSession: ATVPairingSession?
+    private var clientIdentity: ClientIdentity?
+
+    // MARK: - UI State
+
+    var pairedProfile: PairedTVProfile?
+    var controlMode: ControlSurfaceMode = .touchpad {
+        didSet { settings.controlMode = controlMode }
+    }
+    var powerStandbyMode: PowerStandbyMode = .tvCec {
+        didSet {
+            settings.powerStandbyMode = powerStandbyMode
+            lastSyncedPowerMode = nil
+            Task { await syncPowerStandbyMode(force: true) }
+        }
+    }
+    var powerModeCanModify: Bool? = nil
+    private var lastSyncedPowerMode: PowerStandbyMode?
+    var hardwareVolumeEnabled: Bool = true {
+        didSet {
+            settings.hardwareVolumeEnabled = hardwareVolumeEnabled
+            syncHardwareVolumeState()
+        }
+    }
+    var liveActivityEnabled: Bool = true {
+        didSet {
+            settings.liveActivityEnabled = liveActivityEnabled
+            if !liveActivityEnabled {
+                isLiveActivityPinned = false
+            }
+            syncLiveActivity()
+        }
+    }
+    var isLiveActivityPinned: Bool = false {
+        didSet { syncLiveActivity() }
+    }
+
+    var isAppPopoverPresented: Bool = false
+    var isMediaInfoPresented: Bool = false
+    var isDeviceSheetPresented: Bool = false
+    var isKeyboardPresented: Bool = false
+    var keyboardText: String = ""
+
+    // Floating Apple-style side volume HUD
+    var showVolumeHUD: Bool = false
+    private var volumeHUDTask: Task<Void, Never>?
+
+    // Pairing flow state
+    var pairingState: PairingState = .idle
+    var pairingTargetHost: String?
+    var pairingTargetName: String?
+    var companionChallengeId: String?
+    var pairingErrorMessage: String?
+
+    // Cached images from Tx5Companion
+    var appIcons: [String: UIImage] = [:]
+    var isLoadingApps: Bool = false
+    var currentArtwork: UIImage?
+    private var loadedArtworkHash: String?
+    private var artworkLoadTask: Task<Void, Never>?
+    private var pendingIconPackages: Set<String> = []
+    private var lastAppsRefreshAt: Date = .distantPast
+    private var isRefreshingCompanionState: Bool = false
+    private var pendingKeyboardAfterSheetDismiss: Bool = false
+
+    // Dedicated short-timeout keep-alive URLSession for LAN TV icons & artwork so stalled sockets
+    // never hang for 60s and block retries.
+    private static let mediaImageSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 5.0
+        config.timeoutIntervalForResource = 10.0
+        config.httpMaximumConnectionsPerHost = 4
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+
+    // Focus tracking to avoid reopening keyboard immediately after manual dismiss
+    private var dismissedKeyboardForActiveFocus: Bool = false
+    private var keyboardOpenedByTVFocus: Bool = false
+    private var lastObservedImeShowGeneration: Int = 0
+    private var suppressKeyboardAutoOpenUntil: Date = .distantPast
+    private var cooldownResetTask: Task<Void, Never>?
+    private var observationScheduled: Bool = false
+    private var observationGeneration: UInt64 = 0
+    private var isAppActive: Bool = true
+
+    // MARK: - Computed State
+
+    var discoveredDevices: [DiscoveredATVDevice] {
+        discovery.devices
+    }
+
+    #if DEBUG
+    var debugNowPlayingOverride: NowPlayingState?
+    #endif
+
+    var nowPlaying: NowPlayingState {
+        #if DEBUG
+        if let debugNowPlayingOverride { return debugNowPlayingOverride }
+        #endif
+        return companionClient?.nowPlaying ?? .idle
+    }
+
+    var tvApps: [TVAppItem] {
+        companionClient?.apps ?? []
+    }
+
+    var isPlayingMedia: Bool {
+        nowPlaying.tier == .session || nowPlaying.tier == .audioFallback
+    }
+
+    var isRemoteConnected: Bool {
+        remoteClient.connectionState == .connected
+    }
+
+    var isCompanionConnected: Bool {
+        companionClient?.connectionState == .connected
+    }
+
+    var deviceDisplayName: String {
+        pairedProfile?.displayName ?? String(localized: "Select TV")
+    }
+
+    var remoteStatusLabel: String {
+        switch remoteClient.connectionState {
+        case .connected: return String(localized: "Connected")
+        case .connecting: return String(localized: "Connecting…")
+        case .reconnecting: return String(localized: "Reconnecting…")
+        case .needsPairing: return String(localized: "Needs Pairing")
+        case .disconnected: return String(localized: "Offline")
+        }
+    }
+
+    var volumeLevel: Int { remoteClient.volumeLevel }
+    var volumeMax: Int { max(1, remoteClient.volumeMax) }
+    var isMuted: Bool { remoteClient.isMuted }
+
+    // MARK: - Initialization
+
+    init() {
+        self.controlMode = settings.controlMode
+        self.powerStandbyMode = settings.powerStandbyMode
+        self.hardwareVolumeEnabled = settings.hardwareVolumeEnabled
+        self.liveActivityEnabled = settings.liveActivityEnabled
+        self.pairedProfile = settings.pairedProfile
+        HapticsEngine.shared.isEnabled = settings.hapticsEnabled
+
+        hardwareVolume.onVolumeStep = { [weak self] direction in
+            self?.handleHardwareVolumeStep(direction)
+        }
+
+        if let profile = pairedProfile {
+            connectUsingProfile(profile)
+        }
+        startStateObservation()
+    }
+
+    // MARK: - Lifecycle
+
+    func handleScenePhase(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            isAppActive = true
+            syncHardwareVolumeState()
+            reconnectAll()
+            reconcileObservedState()
+        case .inactive, .background:
+            isAppActive = false
+            hardwareVolume.stop()
+            syncLiveActivity()
+        @unknown default:
+            break
+        }
+    }
+
+    func syncLiveActivity() {
+        guard let profile = pairedProfile else {
+            liveActivityCoordinator.endAll()
+            return
+        }
+        liveActivityCoordinator.sync(
+            enabled: liveActivityEnabled,
+            pinned: isLiveActivityPinned,
+            deviceName: profile.displayName,
+            nowPlaying: nowPlaying,
+            volumeLevel: volumeLevel,
+            volumeMax: volumeMax,
+            isMuted: isMuted
+        )
+    }
+
+    private func syncHardwareVolumeState() {
+        if isAppActive && hardwareVolumeEnabled {
+            hardwareVolume.start()
+        } else {
+            hardwareVolume.stop()
+        }
+    }
+
+    // MARK: - Discovery & Pairing
+
+    func startDiscovery() {
+        discovery.start()
+        companionDiscovery.start()
+    }
+
+    func stopDiscovery() {
+        discovery.stop()
+        companionDiscovery.stop()
+    }
+
+    private func ensureIdentityAsync() async throws -> ClientIdentity {
+        if let clientIdentity { return clientIdentity }
+        let loaded = try await Task.detached(priority: .userInitiated) {
+            try ClientIdentity.loadOrCreate()
+        }.value
+        self.clientIdentity = loaded
+        return loaded
+    }
+
+    func beginRemotePairing(host: String, name: String) async {
+        pairingErrorMessage = nil
+        pairingTargetHost = host
+        pairingTargetName = name
+        do {
+            let identity = try await ensureIdentityAsync()
+            let session = ATVPairingSession(identity: identity)
+            self.pairingSession = session
+            pairingState = .connecting
+            let serverName = try await session.start(host: host, port: 6467)
+            pairingTargetName = serverName.isEmpty ? name : serverName
+            pairingState = session.state
+            HapticsEngine.shared.navigationTick()
+        } catch {
+            pairingState = .failed(error.localizedDescription)
+            pairingErrorMessage = error.localizedDescription
+            HapticsEngine.shared.error()
+        }
+    }
+
+    func submitRemotePairingPin(_ pin: String) async -> Bool {
+        guard let session = pairingSession, let host = pairingTargetHost else { return false }
+        pairingErrorMessage = nil
+        do {
+            try await session.submitPin(pin)
+            pairingState = session.state
+            HapticsEngine.shared.success()
+
+            let existing = pairedProfile
+            let profile = PairedTVProfile(
+                host: host,
+                displayName: pairingTargetName ?? "TX5",
+                remotePort: 6466,
+                pairingPort: 6467,
+                companionPort: existing?.companionPort ?? 8766,
+                companionToken: existing?.host == host ? existing?.companionToken : nil,
+                isRemotePaired: true
+            )
+            saveAndConnect(profile)
+            return true
+        } catch {
+            pairingErrorMessage = error.localizedDescription
+            HapticsEngine.shared.error()
+            return false
+        }
+    }
+
+    func startCompanionPairing(host: String, port: UInt16 = 8766) async {
+        pairingErrorMessage = nil
+        let client = ensureCompanionClient(host: host, port: port, token: pairedProfile?.companionToken)
+        do {
+            let resp = try await client.startPairing(clientName: UIDevice.current.name)
+            companionChallengeId = resp.challengeId
+            HapticsEngine.shared.navigationTick()
+        } catch {
+            pairingErrorMessage = error.localizedDescription
+            HapticsEngine.shared.error()
+        }
+    }
+
+    func confirmCompanionPairing(code: String) async -> Bool {
+        guard let challengeId = companionChallengeId,
+              var profile = pairedProfile else { return false }
+        pairingErrorMessage = nil
+        let client = ensureCompanionClient(host: profile.host, port: profile.companionPort, token: nil)
+        do {
+            let resp = try await client.confirmPairing(
+                challengeId: challengeId,
+                code: code,
+                clientName: UIDevice.current.name
+            )
+            companionChallengeId = nil
+            profile.companionToken = resp.token
+            saveAndConnect(profile)
+            HapticsEngine.shared.success()
+            return true
+        } catch {
+            pairingErrorMessage = error.localizedDescription
+            HapticsEngine.shared.error()
+            return false
+        }
+    }
+
+    /// Handles QR codes encoded as `orchardremote://pair?host=...&port=8766&name=TX5&challengeId=...&code=...`.
+    /// Completes Tx5Companion pairing immediately, syncs real TV app icons, and starts Android TV Remote v2 pairing if needed.
+    func handleScannedPairingQR(_ raw: String) async {
+        pairingErrorMessage = nil
+        guard let components = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let items = components.queryItems else {
+            pairingErrorMessage = String(localized: "Unrecognized QR code.")
+            HapticsEngine.shared.error()
+            return
+        }
+
+        let params = Dictionary(uniqueKeysWithValues: items.compactMap { item -> (String, String)? in
+            guard let val = item.value, !val.isEmpty else { return nil }
+            return (item.name, val)
+        })
+
+        guard let host = params["host"],
+              let challengeId = params["challengeId"],
+              let code = params["code"] else {
+            pairingErrorMessage = String(localized: "QR code is missing TV pairing parameters.")
+            HapticsEngine.shared.error()
+            return
+        }
+
+        let port = params["port"].flatMap { UInt16($0) } ?? 8766
+        let displayName = params["name"] ?? "TX5"
+
+        let client = ensureCompanionClient(host: host, port: port, token: nil)
+        do {
+            let resp = try await client.confirmPairing(
+                challengeId: challengeId,
+                code: code,
+                clientName: UIDevice.current.name
+            )
+            companionChallengeId = nil
+
+            let alreadyPairedSameHost = (pairedProfile?.host == host && pairedProfile?.isRemotePaired == true)
+            let profile = PairedTVProfile(
+                host: host,
+                displayName: resp.deviceName.isEmpty ? displayName : resp.deviceName,
+                remotePort: pairedProfile?.remotePort ?? 6466,
+                pairingPort: pairedProfile?.pairingPort ?? 6467,
+                companionPort: port,
+                companionToken: resp.token,
+                isRemotePaired: alreadyPairedSameHost
+            )
+            saveAndConnect(profile)
+            HapticsEngine.shared.success()
+
+            if !alreadyPairedSameHost {
+                await beginRemotePairing(host: host, name: profile.displayName)
+                if case .awaitingPin = pairingState {
+                    // Auto-complete Google TV Remote v2 PIN via trusted Companion AccessibilityService
+                    for _ in 0..<18 {
+                        try? await Task.sleep(nanoseconds: 220_000_000)
+                        guard case .awaitingPin = pairingState else { break }
+                        if let pin = try? await client.fetchRemotePairingPin(), pin.count == 6 {
+                            if await submitRemotePairingPin(pin) {
+                                isDeviceSheetPresented = false
+                                return
+                            }
+                        }
+                    }
+                }
+            } else {
+                isDeviceSheetPresented = false
+            }
+        } catch {
+            pairingErrorMessage = error.localizedDescription
+            HapticsEngine.shared.error()
+        }
+    }
+
+    func forgetPairedTV() {
+        remoteClient.disconnect()
+        companionClient?.disconnectWebSocket()
+        companionClient = nil
+        pairedProfile = nil
+        settings.pairedProfile = nil
+        pairingState = .idle
+        companionChallengeId = nil
+        appIcons.removeAll()
+        pendingIconPackages.removeAll()
+        lastAppsRefreshAt = .distantPast
+        artworkLoadTask?.cancel()
+        artworkLoadTask = nil
+        loadedArtworkHash = nil
+        currentArtwork = nil
+        powerModeCanModify = nil
+        lastSyncedPowerMode = nil
+        isLiveActivityPinned = false
+        liveActivityCoordinator.endAll()
+    }
+
+    // MARK: - Connection Management
+
+    private func saveAndConnect(_ profile: PairedTVProfile) {
+        pairedProfile = profile
+        settings.pairedProfile = profile
+        connectUsingProfile(profile)
+    }
+
+    private func connectUsingProfile(_ profile: PairedTVProfile) {
+        if profile.isRemotePaired {
+            connectRemoteAsync(profile: profile)
+        }
+
+        let companion = ensureCompanionClient(
+            host: profile.host,
+            port: profile.companionPort,
+            token: profile.companionToken
+        )
+        if profile.companionToken != nil {
+            companion.connectWebSocket()
+            Task { await refreshCompanionAppsAndState(force: true) }
+        }
+    }
+
+    private func connectRemoteAsync(profile: PairedTVProfile) {
+        if let identity = clientIdentity {
+            remoteClient.connect(host: profile.host, port: profile.remotePort, identity: identity)
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let identity = try? await self.ensureIdentityAsync(),
+                  self.pairedProfile?.host == profile.host,
+                  self.pairedProfile?.isRemotePaired == true else { return }
+            self.remoteClient.connect(host: profile.host, port: profile.remotePort, identity: identity)
+        }
+    }
+
+    private func ensureCompanionClient(host: String, port: UInt16, token: String?) -> CompanionClient {
+        if let existing = companionClient {
+            existing.updateEndpoint(host: host, port: port, token: token)
+            return existing
+        }
+        let client = CompanionClient(host: host, port: port, token: token, timeoutInterval: 5.0)
+        self.companionClient = client
+        return client
+    }
+
+    func reconnectAll() {
+        guard let profile = pairedProfile else { return }
+        if profile.isRemotePaired {
+            if remoteClient.connectionState == .disconnected {
+                connectRemoteAsync(profile: profile)
+            } else {
+                remoteClient.reconnectNow()
+            }
+        }
+        if let companion = companionClient, profile.companionToken != nil {
+            companion.reconnectWebSocketNow()
+            Task { await refreshCompanionAppsAndState(force: false) }
+        }
+    }
+
+    private func refreshCompanionAppsAndState(force: Bool = false) async {
+        guard let companion = companionClient, companion.token != nil else { return }
+        guard !isRefreshingCompanionState else { return }
+        let now = Date()
+        let appsAreFresh = !tvApps.isEmpty && now.timeIntervalSince(lastAppsRefreshAt) < 60.0
+        if !force && appsAreFresh {
+            if !isCompanionConnected {
+                _ = try? await companion.fetchState()
+            }
+            return
+        }
+
+        isRefreshingCompanionState = true
+        isLoadingApps = true
+        defer {
+            isRefreshingCompanionState = false
+            isLoadingApps = false
+        }
+        _ = try? await companion.fetchState()
+        await syncPowerStandbyMode(force: force)
+        if let fetchedApps = try? await companion.fetchApps() {
+            lastAppsRefreshAt = Date()
+            prefetchAppIcons(for: fetchedApps)
+        }
+    }
+
+    func syncPowerStandbyMode(force: Bool = false) async {
+        guard let companion = companionClient, companion.token != nil else { return }
+        if !force && lastSyncedPowerMode == powerStandbyMode { return }
+        let apiMode: CompanionPowerMode = (powerStandbyMode == .tvCec) ? .tvCec : .boxOnly
+        if let status = try? await companion.setPowerMode(apiMode) {
+            powerModeCanModify = status.canModify
+            if status.canModify && status.mode == apiMode {
+                lastSyncedPowerMode = powerStandbyMode
+            }
+        }
+    }
+
+    // MARK: - Remote Navigation & Keys
+
+    func navigate(_ direction: RemoteNavDirection) {
+        let key: RemoteKeyCode = switch direction {
+        case .up: .dpadUp
+        case .down: .dpadDown
+        case .left: .dpadLeft
+        case .right: .dpadRight
+        }
+        sendKey(key)
+    }
+
+    /// When Companion is connected, trust its real-time TV InputMethod window visibility (`nowPlaying.imeFocused`)
+    /// so stale Remote v2 `imeActive` flags never falsely re-open the phone keyboard after closing the TV IME.
+    var isTVExpectingKeyboard: Bool {
+        if isCompanionConnected {
+            return nowPlaying.imeFocused
+        }
+        return remoteClient.imeActive
+    }
+
+    func selectTap() {
+        suppressKeyboardAutoOpenUntil = .distantPast
+        sendKey(.dpadCenter)
+        // If user taps Select while a TV text field is active (or just focused), allow keyboard to re-open cleanly
+        if !isKeyboardPresented {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard let self, !self.isKeyboardPresented, !self.isDeviceSheetPresented else { return }
+                if self.isTVExpectingKeyboard {
+                    self.dismissedKeyboardForActiveFocus = false
+                    self.keyboardOpenedByTVFocus = true
+                    self.applyRemoteTextToLocalField(self.currentTVInputText())
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        self.isKeyboardPresented = true
+                    }
+                }
+            }
+        }
+    }
+
+    func selectLongPressStart() {
+        Task { try? await remoteClient.sendLongPressStart(.dpadCenter) }
+    }
+
+    func selectLongPressEnd() {
+        Task { try? await remoteClient.sendLongPressEnd(.dpadCenter) }
+    }
+
+    func backTap() {
+        if isAppPopoverPresented {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                isAppPopoverPresented = false
+            }
+            return
+        }
+        if isMediaInfoPresented {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                isMediaInfoPresented = false
+            }
+            return
+        }
+        sendKey(.back)
+    }
+
+    func homeTap() {
+        sendKey(.home)
+    }
+
+    func toggleMute() {
+        HapticsEngine.shared.heavyPulse()
+        sendKey(.volumeMute)
+        presentVolumeHUD()
+    }
+
+    func powerToggle() {
+        HapticsEngine.shared.heavyPulse()
+        let isSleeping = remoteClient.isPoweredOn
+        Task {
+            if isSleeping {
+                await syncPowerStandbyMode()
+            }
+            try? await remoteClient.sendPowerToggle()
+        }
+    }
+
+    func toggleCaptions() {
+        sendKey(.captions)
+    }
+
+    func sendBackspace() {
+        sendKey(.del)
+    }
+
+    // Live bidirectional text sync state (matching Apple TV Remote text mirror)
+    private var liveTextSyncTask: Task<Void, Never>?
+    private var lastSyncedTVText: String = ""
+    private var lastLocalEditAt: Date = .distantPast
+    private var isApplyingRemoteTextSync: Bool = false
+
+    private func currentTVInputText() -> String {
+        if let companionText = nowPlaying.imeText, !companionText.isEmpty {
+            return companionText
+        }
+        if !remoteClient.imeText.isEmpty {
+            return remoteClient.imeText
+        }
+        return nowPlaying.imeText ?? ""
+    }
+
+    private func applyRemoteTextToLocalField(_ text: String) {
+        isApplyingRemoteTextSync = true
+        keyboardText = text
+        lastSyncedTVText = text
+        isApplyingRemoteTextSync = false
+    }
+
+    func handleLocalKeyboardEdit(_ newValue: String, immediate: Bool) {
+        guard !isApplyingRemoteTextSync else { return }
+        guard newValue != lastSyncedTVText else { return }
+
+        lastLocalEditAt = Date()
+        liveTextSyncTask?.cancel()
+        liveTextSyncTask = Task { @MainActor [weak self] in
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 140_000_000)
+            }
+            guard !Task.isCancelled, let self else { return }
+            await self.pushTextReplacementToTV(newValue, submitEnter: false)
+        }
+    }
+
+    func sendTextToTV(_ text: String) {
+        liveTextSyncTask?.cancel()
+        liveTextSyncTask = nil
+        lastLocalEditAt = Date()
+        Task {
+            await pushTextReplacementToTV(text, submitEnter: true)
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            try? await remoteClient.sendKey(.enter, direction: .short)
+        }
+    }
+
+    private func pushTextReplacementToTV(_ text: String, submitEnter: Bool) async {
+        lastSyncedTVText = text
+        var handledByCompanion = false
+        if let companion = companionClient, companion.token != nil {
+            handledByCompanion = (try? await companion.sendText(text, replace: true, submitEnter: submitEnter).handled) ?? false
+        }
+        if !handledByCompanion {
+            try? await remoteClient.replaceText(text)
+        }
+    }
+
+    private func sendKey(_ key: RemoteKeyCode) {
+        Task { try? await remoteClient.sendKey(key, direction: .short) }
+    }
+
+    // MARK: - Hardware Volume Interception
+
+    private func handleHardwareVolumeStep(_ direction: HardwareVolumeController.Direction) {
+        HapticsEngine.shared.navigationTick(intensity: 0.42)
+        sendKey(direction == .up ? .volumeUp : .volumeDown)
+        presentVolumeHUD()
+    }
+
+    private func presentVolumeHUD() {
+        withAnimation(.easeOut(duration: 0.16)) {
+            showVolumeHUD = true
+        }
+        volumeHUDTask?.cancel()
+        volumeHUDTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.22)) {
+                showVolumeHUD = false
+            }
+        }
+    }
+
+    // MARK: - Adaptive Media Controls
+
+    func togglePlayPause() {
+        HapticsEngine.shared.buttonClick()
+        if let companion = companionClient,
+           companion.token != nil,
+           nowPlaying.tier == .session,
+           nowPlaying.canPause {
+            Task { try? await companion.fastMediaAction(.toggle) }
+        } else {
+            sendKey(.mediaPlayPause)
+        }
+    }
+
+    func seekTo(positionMs: Int64) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        Task { try? await companion.fastSeek(positionMs: positionMs) }
+    }
+
+    func skipRelative(seconds: Int) {
+        let deltaMs = Int64(seconds) * 1000
+        if let companion = companionClient,
+           companion.token != nil,
+           nowPlaying.tier == .session,
+           nowPlaying.canSeek {
+            Task {
+                let handled = (try? await companion.fastSeekRelative(deltaMs: deltaMs).handled) ?? false
+                if !handled {
+                    self.fallbackStepSeek(forward: seconds > 0)
+                }
+            }
+        } else {
+            fallbackStepSeek(forward: seconds > 0)
+        }
+    }
+
+    func blindScrubStep(_ deltaSteps: Int) {
+        guard deltaSteps != 0 else { return }
+        let forward = deltaSteps > 0
+        let count = min(5, abs(deltaSteps))
+        Task {
+            for _ in 0..<count {
+                fallbackStepSeek(forward: forward)
+                try? await Task.sleep(nanoseconds: 45_000_000)
+            }
+        }
+    }
+
+    private func fallbackStepSeek(forward: Bool) {
+        // For players without MediaSession (e.g. BV), DPAD right/left performs native 10s jump.
+        sendKey(forward ? .dpadRight : .dpadLeft)
+    }
+
+    func skipPrevious() {
+        if let companion = companionClient, companion.token != nil, nowPlaying.canSkipPrevious {
+            Task { try? await companion.fastMediaAction(.previous) }
+        } else {
+            sendKey(.mediaPrevious)
+        }
+    }
+
+    func skipNext() {
+        if let companion = companionClient, companion.token != nil, nowPlaying.canSkipNext {
+            Task { try? await companion.fastMediaAction(.next) }
+        } else {
+            sendKey(.mediaNext)
+        }
+    }
+
+    func setPlaybackSpeed(_ speed: Double) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        Task { _ = try? await companion.fastSetPlaybackSpeed(speed) }
+    }
+
+    func skipToQueueItem(_ queueId: Int64) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        Task { _ = try? await companion.fastSkipToQueueItem(queueId) }
+    }
+
+    // MARK: - App Launcher Popover (Design 2)
+
+    func toggleAppPopover() {
+        HapticsEngine.shared.heavyPulse()
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+            isAppPopoverPresented.toggle()
+        }
+        if isAppPopoverPresented {
+            // Delay background refresh slightly until the 120Hz spring animation finishes so zero frames drop
+            Task {
+                if !tvApps.isEmpty {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+                await refreshCompanionAppsAndState(force: false)
+            }
+        }
+    }
+
+    func launchApp(_ app: TVAppItem) {
+        withAnimation(.spring(response: 0.2, dampingFraction: 0.86)) {
+            isAppPopoverPresented = false
+        }
+        Task {
+            if !remoteClient.isPoweredOn && isRemoteConnected {
+                try? await remoteClient.sendWake()
+                try? await Task.sleep(nanoseconds: 350_000_000)
+            }
+            if let companion = companionClient, companion.token != nil {
+                try? await companion.fastLaunchApp(packageName: app.packageName)
+            }
+        }
+    }
+
+    func icon(for app: TVAppItem) -> UIImage? {
+        appIcons[app.packageName]
+    }
+
+    private static let iconCacheDirectory: URL? = {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        // Clean up legacy larger icon cache directory if present
+        let legacyDir = caches.appendingPathComponent("tv_app_icons_v2", isDirectory: true)
+        try? FileManager.default.removeItem(at: legacyDir)
+
+        let dir = caches.appendingPathComponent("tv_app_icons_v3", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    private func prefetchAppIcons(for apps: [TVAppItem]) {
+        guard let companion = companionClient, let token = companion.token else { return }
+        let cacheDir = Self.iconCacheDirectory
+
+        // Only fetch icons not already resident in memory and not currently in-flight.
+        var toLoad: [(pkg: String, url: URL)] = []
+        for app in apps {
+            let pkg = app.packageName
+            guard appIcons[pkg] == nil, !pendingIconPackages.contains(pkg) else { continue }
+            guard let url = companion.appIconURL(packageName: pkg) else { continue }
+            pendingIconPackages.insert(pkg)
+            toLoad.append((pkg, url))
+        }
+        guard !toLoad.isEmpty else { return }
+
+        let itemsToLoad = toLoad
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                for item in itemsToLoad {
+                    self.pendingIconPackages.remove(item.pkg)
+                }
+            }
+
+            // Cap concurrent disk/network icon fetches to 4 so TX5's HTTP server and iPhone memory stay smooth,
+            // and batch-commit decoded images to avoid N consecutive SwiftUI Observable invalidations.
+            let loaded: [(String, UIImage)] = await Task.detached(priority: .utility) {
+                var results: [(String, UIImage)] = []
+                results.reserveCapacity(itemsToLoad.count)
+
+                await withTaskGroup(of: (String, UIImage)?.self) { group in
+                    var nextIdx = 0
+                    let maxConcurrency = 4
+
+                    func enqueueNext() {
+                        guard nextIdx < itemsToLoad.count else { return }
+                        let item = itemsToLoad[nextIdx]
+                        nextIdx += 1
+                        group.addTask {
+                            let fileURL = cacheDir?.appendingPathComponent("\(item.pkg).png")
+                            if let fileURL,
+                               let diskData = try? Data(contentsOf: fileURL),
+                               let raw = UIImage(data: diskData) {
+                                return (item.pkg, raw.preparingForDisplay() ?? raw)
+                            }
+
+                            var req = URLRequest(url: item.url)
+                            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                            guard let (data, resp) = try? await Self.mediaImageSession.data(for: req),
+                                  let http = resp as? HTTPURLResponse,
+                                  http.statusCode == 200,
+                                  let raw = UIImage(data: data) else {
+                                return nil
+                            }
+                            if let fileURL {
+                                try? data.write(to: fileURL, options: .atomic)
+                            }
+                            return (item.pkg, raw.preparingForDisplay() ?? raw)
+                        }
+                    }
+
+                    for _ in 0..<min(maxConcurrency, itemsToLoad.count) {
+                        enqueueNext()
+                    }
+                    while let pair = await group.next() {
+                        if let pair {
+                            results.append(pair)
+                        }
+                        enqueueNext()
+                    }
+                }
+                return results
+            }.value
+
+            guard !loaded.isEmpty else { return }
+            var merged = self.appIcons
+            for (pkg, image) in loaded {
+                merged[pkg] = image
+            }
+            self.appIcons = merged
+        }
+    }
+
+    // MARK: - Keyboard State & Artwork Sync
+
+    func requestOpenKeyboardAfterSheetDismiss() {
+        pendingKeyboardAfterSheetDismiss = true
+    }
+
+    func consumePendingKeyboardOpenIfNeeded() {
+        guard pendingKeyboardAfterSheetDismiss else { return }
+        pendingKeyboardAfterSheetDismiss = false
+        openKeyboardManually()
+    }
+
+    func openKeyboardManually() {
+        dismissedKeyboardForActiveFocus = false
+        keyboardOpenedByTVFocus = false
+        applyRemoteTextToLocalField(currentTVInputText())
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+            isKeyboardPresented = true
+        }
+    }
+
+    func dismissKeyboard(closeTVInput: Bool = false) {
+        let shouldCloseTV = closeTVInput && isTVExpectingKeyboard
+        dismissedKeyboardForActiveFocus = true
+        keyboardOpenedByTVFocus = false
+        suppressKeyboardAutoOpenUntil = Date().addingTimeInterval(1.2)
+        scheduleCooldownExpiryCheck()
+        liveTextSyncTask?.cancel()
+        liveTextSyncTask = nil
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+            isKeyboardPresented = false
+        }
+        if closeTVInput {
+            remoteClient.clearLocalImeState()
+        }
+        if shouldCloseTV {
+            sendKey(.back)
+        }
+    }
+
+    /// Event-driven reactive observer using Swift Observation (`withObservationTracking`),
+    /// eliminating the 250ms polling timer while reacting instantaneously to TV IME, volume, and media changes.
+    private func startStateObservation() {
+        observationGeneration &+= 1
+        let activeGen = observationGeneration
+        registerObservationTracking(generation: activeGen)
+    }
+
+    private func registerObservationTracking(generation activeGen: UInt64) {
+        guard activeGen == observationGeneration else { return }
+        withObservationTracking {
+            reconcileObservedState()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.scheduleObservationReconcile(generation: activeGen)
+            }
+        }
+    }
+
+    private func scheduleObservationReconcile(generation activeGen: UInt64) {
+        guard activeGen == observationGeneration, !observationScheduled else { return }
+        observationScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self, activeGen == self.observationGeneration else { return }
+            self.observationScheduled = false
+            self.registerObservationTracking(generation: activeGen)
+        }
+    }
+
+    private func scheduleCooldownExpiryCheck() {
+        cooldownResetTask?.cancel()
+        let remaining = suppressKeyboardAutoOpenUntil.timeIntervalSinceNow
+        guard remaining > 0 else { return }
+        let sleepNs = UInt64((remaining + 0.05) * 1_000_000_000)
+        cooldownResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: sleepNs)
+            guard !Task.isCancelled, let self else { return }
+            self.cooldownResetTask = nil
+            self.reconcileObservedState()
+        }
+    }
+
+    private func reconcileObservedState() {
+        // Touch all reactive dependencies up front so `withObservationTracking` registers every source.
+        _ = pairedProfile
+        _ = companionClient?.connectionState
+        let np = nowPlaying
+        _ = remoteClient.imeActive
+        let currentImeGen = remoteClient.imeShowGeneration
+        _ = remoteClient.imeText
+        _ = remoteClient.volumeLevel
+        _ = remoteClient.volumeMax
+        _ = remoteClient.isMuted
+
+        if isAppActive {
+            let now = Date()
+            let inCooldown = now < suppressKeyboardAutoOpenUntil
+            if inCooldown && cooldownResetTask == nil {
+                scheduleCooldownExpiryCheck()
+            }
+
+            let tvWantsKeyboard = isTVExpectingKeyboard
+            if currentImeGen != lastObservedImeShowGeneration {
+                lastObservedImeShowGeneration = currentImeGen
+                if !inCooldown {
+                    dismissedKeyboardForActiveFocus = false
+                }
+            }
+
+            if tvWantsKeyboard {
+                let remoteText = currentTVInputText()
+                if !inCooldown && !isKeyboardPresented && !dismissedKeyboardForActiveFocus && !isDeviceSheetPresented {
+                    keyboardOpenedByTVFocus = true
+                    applyRemoteTextToLocalField(remoteText)
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        isKeyboardPresented = true
+                    }
+                } else if isKeyboardPresented,
+                          now.timeIntervalSince(lastLocalEditAt) > 0.75,
+                          remoteText != lastSyncedTVText {
+                    // Mirror external TV-side edits (e.g. voice or remote delete) without fighting active typing
+                    applyRemoteTextToLocalField(remoteText)
+                }
+            } else {
+                if !inCooldown {
+                    dismissedKeyboardForActiveFocus = false
+                }
+                if keyboardOpenedByTVFocus && isKeyboardPresented {
+                    keyboardOpenedByTVFocus = false
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                        isKeyboardPresented = false
+                    }
+                }
+            }
+        }
+
+        // Sync media artwork off-main-thread when hash changes
+        let newHash = np.artworkHash
+        if newHash != loadedArtworkHash {
+            loadedArtworkHash = newHash
+            artworkLoadTask?.cancel()
+            artworkLoadTask = Task { @MainActor [weak self] in
+                await self?.loadArtwork(hash: newHash)
+            }
+        }
+
+        syncLiveActivity()
+    }
+
+    private func loadArtwork(hash: String?) async {
+        guard let hash, !hash.isEmpty,
+              let companion = companionClient,
+              let token = companion.token,
+              let url = companion.artworkURL(hash: hash) else {
+            currentArtwork = nil
+            return
+        }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, resp) = try? await Self.mediaImageSession.data(for: req),
+              !Task.isCancelled,
+              let http = resp as? HTTPURLResponse,
+              http.statusCode == 200 else {
+            if !Task.isCancelled {
+                currentArtwork = nil
+            }
+            return
+        }
+
+        // Decode & pre-render JPEG off the main thread so MediaInfoSheet opens at 120Hz with zero hitch
+        let decoded: UIImage? = await Task.detached(priority: .utility) {
+            guard let raw = UIImage(data: data) else { return nil }
+            return raw.preparingForDisplay() ?? raw
+        }.value
+
+        guard !Task.isCancelled, loadedArtworkHash == hash else { return }
+        currentArtwork = decoded
+    }
+}

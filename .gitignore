@@ -1,0 +1,34 @@
+# macOS
+.DS_Store
+*.swp
+
+# Xcode / Swift
+ios/.build/
+ios/Packages/*/.build/
+ios/OrchardRemote.xcodeproj/
+ios/DerivedData/
+ios/Local.xcconfig
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+*.moved-aside
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.mobileprovision
+*.provisionprofile
+
+# Android / Gradle
+android-companion/.gradle/
+android-companion/build/
+android-companion/app/build/
+android-companion/local.properties
+android-companion/.idea/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Local notes & test artifacts
+HANDOFF.md
+/tmp/
+*.log

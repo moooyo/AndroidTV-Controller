@@ -1,0 +1,126 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Failed to send remote command: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送遥控指令失败：%@"
+          }
+        }
+      }
+    },
+    "Invalid pairing state: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对状态异常：%@"
+          }
+        }
+      }
+    },
+    "Pairing connection failed: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对连接失败：%@"
+          }
+        }
+      }
+    },
+    "Pairing PIN must be exactly 6 hexadecimal characters." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对码必须为 6 位十六进制字符。"
+          }
+        }
+      }
+    },
+    "Pairing session was cancelled." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对会话已取消。"
+          }
+        }
+      }
+    },
+    "Peer TV certificate was not captured during TLS handshake." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TLS 握手期间未获取到电视证书。"
+          }
+        }
+      }
+    },
+    "Remote client is not connected to the TV." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遥控器尚未连接到电视。"
+          }
+        }
+      }
+    },
+    "The 6-character pairing PIN does not match." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "6 位配对码不匹配。"
+          }
+        }
+      }
+    },
+    "Timed out connecting to TV pairing port." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接电视配对端口超时。"
+          }
+        }
+      }
+    },
+    "TV rejected client certificate; pairing is required." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视拒绝了客户端证书，需要重新配对。"
+          }
+        }
+      }
+    },
+    "TV rejected pairing step with status %d." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视拒绝了配对请求（状态码 %d）。"
+          }
+        }
+      }
+    },
+    "Unexpected pairing message: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收到意外的配对消息：%@"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

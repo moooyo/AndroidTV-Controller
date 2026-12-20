@@ -1,0 +1,22 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSLocalNetworkUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AndroidTV Remote controls your Android TV box from Control Center and the Lock Screen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AndroidTV Remote 需要在控制中心和锁屏界面控制你的 Android TV 电视盒子。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

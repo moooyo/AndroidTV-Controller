@@ -1,0 +1,38 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSCameraUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AndroidTV Remote uses the camera to scan the pairing QR code displayed on your TV."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AndroidTV Remote 需要使用相机扫描电视上显示的配对二维码。"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AndroidTV Remote discovers and controls your Android TV box on the local Wi-Fi network."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AndroidTV Remote 需要在本地 Wi-Fi 网络中发现并控制你的 Android TV 电视盒子。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

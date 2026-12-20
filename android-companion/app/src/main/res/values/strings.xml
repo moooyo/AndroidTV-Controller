@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tx5Companion</string>
+    <string name="notification_listener_label">Tx5Companion Media Access</string>
+    <string name="accessibility_service_label">Tx5Companion Focus Monitor</string>
+    <string name="accessibility_service_description">Tracks foreground app, text input focus, and best-effort video title for local LAN TV remote control.</string>
+    <string name="service_channel_name">Tx5Companion Service</string>
+    <string name="service_notification_title">Tx5Companion running</string>
+    <string name="service_notification_text">Local remote companion active on port 8766</string>
+</resources>

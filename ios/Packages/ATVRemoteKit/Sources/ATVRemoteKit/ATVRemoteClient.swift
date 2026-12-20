@@ -1,0 +1,370 @@
+import Foundation
+import Network
+import Security
+
+public enum RemoteConnectionState: Sendable, Equatable {
+    case disconnected
+    case connecting
+    case connected
+    case reconnecting(attempt: Int)
+    case needsPairing
+}
+
+public enum RemoteClientError: Error, Sendable, Equatable, LocalizedError {
+    case notConnected
+    case sendFailed(String)
+    case needsPairing
+
+    public var errorDescription: String? {
+        switch self {
+        case .notConnected:
+            return String(localized: "Remote client is not connected to the TV.", bundle: .module)
+        case .sendFailed(let reason):
+            return String(localized: "Failed to send remote command: \(reason)", bundle: .module)
+        case .needsPairing:
+            return String(localized: "TV rejected client certificate; pairing is required.", bundle: .module)
+        }
+    }
+}
+
+/// Persistent Android TV Remote Protocol v2 control client (TCP port 6466 over TLS).
+@MainActor
+@Observable
+public final class ATVRemoteClient {
+    // MARK: - Reactive State
+
+    public private(set) var connectionState: RemoteConnectionState = .disconnected
+    public private(set) var isPoweredOn: Bool = false
+    public private(set) var volumeLevel: Int = 0
+    public private(set) var volumeMax: Int = 0
+    public private(set) var isMuted: Bool = false
+    public private(set) var currentAppPackage: String?
+    public private(set) var currentAppLabel: String?
+    public private(set) var imeCounter: Int = 0
+    public private(set) var fieldCounter: Int = 0
+    public private(set) var imeActive: Bool = false
+    public private(set) var imeShowGeneration: Int = 0
+    public private(set) var imeText: String = ""
+    public private(set) var tvDeviceInfo: RemoteDeviceInfo?
+
+    // MARK: - Configuration
+
+    public let connectTimeout: TimeInterval
+    public let clientDeviceInfo: RemoteDeviceInfo
+
+    // MARK: - Connection Lifecycle
+
+    private var targetHost: String?
+    private var targetPort: UInt16 = 6466
+    private var identity: ClientIdentity?
+    private var shouldStayConnected: Bool = false
+    private var transport: FramedTLSConnection?
+    private var sessionTask: Task<Void, Never>?
+    private var generation: UInt64 = 0
+    private var handshakeCompleted: Bool = false
+
+    private static let backoffDelaysSeconds: [UInt64] = [1, 2, 4, 8, 15, 30]
+
+    public init(
+        connectTimeout: TimeInterval = 5.0,
+        clientDeviceInfo: RemoteDeviceInfo = RemoteDeviceInfo(
+            model: "iPhone",
+            vendor: "Apple",
+            unknown1: 1,
+            unknown2: "1",
+            packageName: "dev.moooyo.androidtvcontroller",
+            appVersion: "1.0.0"
+        )
+    ) {
+        self.connectTimeout = connectTimeout
+        self.clientDeviceInfo = clientDeviceInfo
+    }
+
+    // MARK: - Connection Control
+
+    /// Connects persistently to an already-paired Android TV on port 6466.
+    public func connect(host: String, port: UInt16 = 6466, identity: ClientIdentity) {
+        self.targetHost = host
+        self.targetPort = port
+        self.identity = identity
+        self.shouldStayConnected = true
+        startSessionLoop(initialAttempt: 0)
+    }
+
+    /// Cleanly disconnects and stops automatic reconnection.
+    public func disconnect() {
+        shouldStayConnected = false
+        generation &+= 1
+        sessionTask?.cancel()
+        sessionTask = nil
+        transport?.cancel()
+        transport = nil
+        handshakeCompleted = false
+        connectionState = .disconnected
+    }
+
+    /// Immediately resets any exponential backoff timer and reconnects (ideal when returning to foreground).
+    public func reconnectNow() {
+        guard shouldStayConnected, targetHost != nil, identity != nil else { return }
+        switch connectionState {
+        case .connected, .connecting:
+            return
+        case .disconnected, .reconnecting, .needsPairing:
+            startSessionLoop(initialAttempt: 0)
+        }
+    }
+
+    // MARK: - Control APIs
+
+    public func sendKey(_ key: RemoteKeyCode, direction: RemoteDirection = .short) async throws {
+        let message = RemoteMessage(
+            remoteKeyInject: RemoteKeyInject(keyCode: key, direction: direction)
+        )
+        try await sendMessage(message)
+    }
+
+    public func sendLongPressStart(_ key: RemoteKeyCode) async throws {
+        try await sendKey(key, direction: .startLong)
+    }
+
+    public func sendLongPressEnd(_ key: RemoteKeyCode) async throws {
+        try await sendKey(key, direction: .endLong)
+    }
+
+    /// Commits UTF-8 text into the currently focused Android TV text field via `RemoteImeBatchEdit`.
+    public func sendText(_ text: String) async throws {
+        let edit = RemoteEditInfo(
+            insert: 1,
+            textFieldStatus: RemoteImeObject(start: 0, end: 0, value: text)
+        )
+        let batch = RemoteImeBatchEdit(
+            imeCounter: Int32(imeCounter),
+            fieldCounter: Int32(fieldCounter),
+            editInfo: [edit]
+        )
+        try await sendMessage(RemoteMessage(remoteImeBatchEdit: batch))
+    }
+
+    /// Replaces the entire text inside the currently focused Android TV text field with `newText`.
+    public func replaceText(_ newText: String) async throws {
+        let existingLen = Int32(imeText.utf16.count)
+        let edit = RemoteEditInfo(
+            insert: 1,
+            textFieldStatus: RemoteImeObject(start: 0, end: existingLen, value: newText)
+        )
+        let batch = RemoteImeBatchEdit(
+            imeCounter: Int32(imeCounter),
+            fieldCounter: Int32(fieldCounter),
+            editInfo: [edit]
+        )
+        try await sendMessage(RemoteMessage(remoteImeBatchEdit: batch))
+        imeText = newText
+    }
+
+    public func sendAppLink(_ appLink: String) async throws {
+        let message = RemoteMessage(
+            remoteAppLinkLaunchRequest: RemoteAppLinkLaunchRequest(appLink: appLink)
+        )
+        try await sendMessage(message)
+    }
+
+    public func sendPowerToggle() async throws {
+        try await sendKey(.power, direction: .short)
+    }
+
+    public func sendWake() async throws {
+        try await sendKey(.wakeup, direction: .short)
+    }
+
+    public func sendSleep() async throws {
+        try await sendKey(.sleep, direction: .short)
+    }
+
+    public func clearLocalImeState() {
+        imeActive = false
+    }
+
+    // MARK: - Internal Session Loop
+
+    private func startSessionLoop(initialAttempt: Int) {
+        generation &+= 1
+        let activeGen = generation
+        sessionTask?.cancel()
+        transport?.cancel()
+        transport = nil
+        handshakeCompleted = false
+
+        sessionTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runConnectionLoop(generation: activeGen, initialAttempt: initialAttempt)
+        }
+    }
+
+    private func runConnectionLoop(generation activeGen: UInt64, initialAttempt: Int) async {
+        var attempt = initialAttempt
+
+        while shouldStayConnected && generation == activeGen && !Task.isCancelled {
+            guard let host = targetHost, let identity else { break }
+
+            connectionState = attempt == 0 ? .connecting : .reconnecting(attempt: attempt)
+            handshakeCompleted = false
+
+            do {
+                let conn = try FramedTLSConnection(
+                    host: host,
+                    port: targetPort,
+                    identity: identity,
+                    queueLabel: "dev.moooyo.atvremotekit.remote"
+                )
+                self.transport = conn
+
+                try await conn.connect(timeout: connectTimeout)
+                try await readLoop(connection: conn, generation: activeGen)
+            } catch {
+                if Task.isCancelled || !shouldStayConnected || generation != activeGen {
+                    break
+                }
+                if isTLSAuthRejection(error) {
+                    transport?.cancel()
+                    transport = nil
+                    connectionState = .needsPairing
+                    shouldStayConnected = false
+                    return
+                }
+            }
+
+            transport?.cancel()
+            transport = nil
+
+            guard shouldStayConnected && generation == activeGen && !Task.isCancelled else {
+                break
+            }
+
+            if handshakeCompleted {
+                attempt = 1
+            } else {
+                attempt += 1
+            }
+            connectionState = .reconnecting(attempt: attempt)
+
+            let delayIndex = min(max(0, attempt - 1), Self.backoffDelaysSeconds.count - 1)
+            let delaySeconds = Self.backoffDelaysSeconds[delayIndex]
+            try? await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
+        }
+
+        if generation == activeGen && !shouldStayConnected && connectionState != .needsPairing {
+            connectionState = .disconnected
+        }
+    }
+
+    private func readLoop(connection: FramedTLSConnection, generation activeGen: UInt64) async throws {
+        while shouldStayConnected && generation == activeGen && !Task.isCancelled {
+            let frame = try await connection.receiveFrame()
+            let message = try RemoteMessage(decoding: frame)
+            try await handleIncomingMessage(message, on: connection)
+        }
+    }
+
+    private func handleIncomingMessage(_ message: RemoteMessage, on connection: FramedTLSConnection) async throws {
+        if let configure = message.remoteConfigure {
+            tvDeviceInfo = configure.deviceInfo
+            let reply = RemoteMessage(
+                remoteConfigure: RemoteConfigure(code1: 622, deviceInfo: clientDeviceInfo)
+            )
+            try await connection.sendFrame(reply.encode())
+        }
+
+        if message.remoteSetActive != nil {
+            let reply = RemoteMessage(remoteSetActive: RemoteSetActive(active: 622))
+            try await connection.sendFrame(reply.encode())
+            handshakeCompleted = true
+            connectionState = .connected
+        }
+
+        if let ping = message.remotePingRequest {
+            let pong = RemoteMessage(remotePingResponse: RemotePingResponse(val1: ping.val1))
+            try await connection.sendFrame(pong.encode())
+        }
+
+        if let start = message.remoteStart {
+            if isPoweredOn != start.started {
+                isPoweredOn = start.started
+            }
+        }
+
+        if let volume = message.remoteSetVolumeLevel {
+            let newMax = Int(volume.volumeMax)
+            let newLevel = Int(volume.volumeLevel)
+            if volumeMax != newMax { volumeMax = newMax }
+            if volumeLevel != newLevel { volumeLevel = newLevel }
+            if isMuted != volume.volumeMuted { isMuted = volume.volumeMuted }
+        }
+
+        if let ime = message.remoteImeKeyInject {
+            if let appInfo = ime.appInfo {
+                let newCounter = Int(appInfo.counter)
+                if imeCounter != newCounter { imeCounter = newCounter }
+                if !appInfo.appPackage.isEmpty && currentAppPackage != appInfo.appPackage {
+                    currentAppPackage = appInfo.appPackage
+                }
+                if !appInfo.label.isEmpty && currentAppLabel != appInfo.label {
+                    currentAppLabel = appInfo.label
+                }
+            }
+            if let tf = ime.textFieldStatus {
+                let newFieldCounter = Int(tf.counterField)
+                if fieldCounter != newFieldCounter { fieldCounter = newFieldCounter }
+                if imeText != tf.value { imeText = tf.value }
+            }
+        }
+
+        if let imeShow = message.remoteImeShowRequest {
+            if let tf = imeShow.remoteTextFieldStatus {
+                let newFieldCounter = Int(tf.counterField)
+                if fieldCounter != newFieldCounter { fieldCounter = newFieldCounter }
+                if imeText != tf.value { imeText = tf.value }
+                if !imeActive { imeActive = true }
+                imeShowGeneration &+= 1
+            } else {
+                if imeActive { imeActive = false }
+                if !imeText.isEmpty { imeText = "" }
+            }
+        }
+    }
+
+    private func sendMessage(_ message: RemoteMessage) async throws {
+        guard case .connected = connectionState, let transport else {
+            if case .needsPairing = connectionState {
+                throw RemoteClientError.needsPairing
+            }
+            throw RemoteClientError.notConnected
+        }
+        do {
+            try await transport.sendFrame(message.encode())
+        } catch {
+            throw RemoteClientError.sendFailed(error.localizedDescription)
+        }
+    }
+
+    private func isTLSAuthRejection(_ error: Error) -> Bool {
+        if let nwError = error as? NWError, case .tls(let osStatus) = nwError {
+            // Security.framework TLS peer certificate / handshake alert status codes.
+            switch osStatus {
+            case errSSLPeerBadCert,
+                 errSSLPeerUnsupportedCert,
+                 errSSLPeerCertRevoked,
+                 errSSLPeerCertExpired,
+                 errSSLPeerCertUnknown,
+                 errSSLPeerUnknownCA,
+                 errSSLPeerAccessDenied,
+                 errSSLPeerHandshakeFail,
+                 errSSLBadCert,
+                 errSSLXCertChainInvalid:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
+    }
+}

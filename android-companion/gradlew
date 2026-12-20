@@ -1,0 +1,30 @@
+#!/bin/sh
+#
+# Gradle start up script for POSIX systems.
+# If gradle/wrapper/gradle-wrapper.jar is absent, falls back to system `gradle` if installed.
+#
+
+APP_HOME=$( cd -P "$( dirname "$0" )" > /dev/null && pwd -P )
+CLASSPATH="$APP_HOME/gradle/wrapper/gradle-wrapper.jar"
+
+if [ ! -f "$CLASSPATH" ]; then
+    if command -v gradle >/dev/null 2>&1; then
+        exec gradle "$@"
+    else
+        echo "ERROR: $CLASSPATH not found and 'gradle' is not installed on PATH." >&2
+        echo "Run 'gradle wrapper --gradle-version 8.11.1' on a host with Gradle installed." >&2
+        exit 1
+    fi
+fi
+
+if [ -n "$JAVA_HOME" ]; then
+    JAVACMD="$JAVA_HOME/bin/java"
+else
+    JAVACMD="java"
+fi
+
+exec "$JAVACMD" \
+    -Dorg.gradle.appname="gradlew" \
+    -classpath "$CLASSPATH" \
+    org.gradle.wrapper.GradleWrapperMain \
+    "$@"

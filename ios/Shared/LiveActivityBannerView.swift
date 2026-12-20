@@ -1,0 +1,311 @@
+import AppIntents
+import SwiftUI
+
+/// Shared pure OLED black Lock Screen & Dynamic Island Live Activity presentation
+/// matching the Apple TV Remote visual design language (`#000000` / `#2C2C2E`).
+public struct LockScreenRemoteView: View {
+    public let deviceName: String
+    public let state: OrchardRemoteAttributes.ContentState
+
+    public init(deviceName: String, state: OrchardRemoteAttributes.ContentState) {
+        self.deviceName = deviceName
+        self.state = state
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            headerBlock
+
+            if state.hasDeterminateProgress {
+                LiveActivityProgressBar(state: state, compact: false)
+            }
+
+            LiveActivityControlRow(state: state, compact: false)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(Color.black)
+    }
+
+    // Two-line Apple-native hierarchy: compact metadata row + dedicated full-width title line
+    private var headerBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(verbatim: "TV")
+                    .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1.5)
+                    .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.white))
+
+                Text(metaLine)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.56))
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                if state.isLive {
+                    LiveActivityLiveBadge(compact: false)
+                        .padding(.trailing, 6)
+                } else if abs(state.playbackSpeed - 1.0) > 0.05 && state.playbackSpeed > 0 {
+                    Text(formatSpeed(state.playbackSpeed))
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.84))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.14)))
+                        .padding(.trailing, 4)
+                }
+
+                LiveActivityVolumeBadge(level: state.volumeLevel, isMuted: state.isMuted)
+            }
+
+            Text(state.displayTitle)
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+    }
+
+    private var metaLine: String {
+        if let appName = state.appName, !appName.isEmpty, appName != state.displayTitle {
+            return "\(deviceName) · \(appName)"
+        }
+        return deviceName
+    }
+
+    private func formatSpeed(_ speed: Double) -> String {
+        if abs(speed.rounded() - speed) < 0.01 {
+            return "\(Int(speed.rounded())).0x"
+        }
+        return String(format: "%.2gx", speed)
+    }
+}
+
+// MARK: - Progress Bar (Shared between Lock Screen & Dynamic Island Expanded)
+
+public struct LiveActivityProgressBar: View {
+    public let state: OrchardRemoteAttributes.ContentState
+    public let compact: Bool
+
+    public init(state: OrchardRemoteAttributes.ContentState, compact: Bool) {
+        self.state = state
+        self.compact = compact
+    }
+
+    public var body: some View {
+        VStack(spacing: compact ? 3 : 4) {
+            if let timerRange = state.playbackTimerRange {
+                ProgressView(timerInterval: timerRange, countsDown: false) {
+                    EmptyView()
+                } currentValueLabel: {
+                    EmptyView()
+                }
+                .progressViewStyle(.linear)
+                .tint(.white)
+                .frame(height: compact ? 3 : 4)
+
+                if !compact {
+                    HStack(spacing: 0) {
+                        Text(timerInterval: timerRange, countsDown: false)
+                            .multilineTextAlignment(.leading)
+                        Text("-\(Text(timerInterval: timerRange, countsDown: true))")
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.52))
+                }
+            } else {
+                GeometryReader { geo in
+                    let fillWidth = max(0, geo.size.width * state.progressFraction)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.16))
+                            .frame(height: compact ? 3 : 4)
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: fillWidth, height: compact ? 3 : 4)
+                    }
+                }
+                .frame(height: compact ? 3 : 4)
+
+                if !compact {
+                    HStack {
+                        Text(formatDuration(state.positionMs))
+                        Spacer()
+                        Text("-\(formatDuration(max(0, state.durationMs - state.positionMs)))")
+                    }
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.52))
+                }
+            }
+        }
+    }
+
+    private func formatDuration(_ ms: Int64) -> String {
+        let totalSeconds = max(0, Int(ms / 1000))
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let seconds = totalSeconds % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+}
+
+// MARK: - 5-Group Interactive Control Row (Fits 375pt–440pt Screens & Dynamic Island Cleanly)
+
+public struct LiveActivityControlRow: View {
+    public let state: OrchardRemoteAttributes.ContentState
+    public let compact: Bool
+
+    public init(state: OrchardRemoteAttributes.ContentState, compact: Bool) {
+        self.state = state
+        self.compact = compact
+    }
+
+    // Sized so total min width is ~286pt (fits 375pt SE/mini 311pt net width and Dynamic Island 326pt width)
+    private var buttonSize: CGFloat { compact ? 36 : 40 }
+    private var playWidth: CGFloat { compact ? 42 : 46 }
+    private var volHalfWidth: CGFloat { compact ? 35 : 39 }
+    private var iconSize: CGFloat { compact ? 14.5 : 16.5 }
+    private var playIconSize: CGFloat { compact ? 15.5 : 17.5 }
+    private var buttonFill: Color { Color(red: 0.173, green: 0.173, blue: 0.18) } // #2C2C2E
+    private var skipDisabled: Bool { !state.allowsSkipButtons }
+
+    public var body: some View {
+        HStack(spacing: compact ? 7 : 8) {
+            // 1. Rewind 10s
+            Button(intent: TVSkipIntent(seconds: -10)) {
+                Image(systemName: "gobackward.10")
+                    .font(.system(size: iconSize, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: buttonSize, height: buttonSize)
+                    .background(Circle().fill(buttonFill))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .disabled(skipDisabled)
+            .opacity(skipDisabled ? 0.34 : 1.0)
+
+            // 2. Play / Pause (crisp white primary action)
+            Button(intent: TVPlayPauseIntent()) {
+                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: playIconSize, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .frame(width: playWidth, height: buttonSize)
+                    .background(Capsule().fill(Color.white))
+            }
+            .buttonStyle(.plain)
+
+            // 3. Forward 10s
+            Button(intent: TVSkipIntent(seconds: 10)) {
+                Image(systemName: "goforward.10")
+                    .font(.system(size: iconSize, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: buttonSize, height: buttonSize)
+                    .background(Circle().fill(buttonFill))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .disabled(skipDisabled)
+            .opacity(skipDisabled ? 0.34 : 1.0)
+
+            Spacer(minLength: compact ? 4 : 6)
+
+            // 4. Mute toggle (white inverted when muted)
+            Button(intent: TVMuteIntent()) {
+                Image(systemName: state.isMuted ? "speaker.slash.fill" : "speaker.slash")
+                    .font(.system(size: iconSize - 1, weight: .medium))
+                    .foregroundStyle(state.isMuted ? .black : .white)
+                    .frame(width: buttonSize, height: buttonSize)
+                    .background(Circle().fill(state.isMuted ? Color.white : buttonFill))
+                    .overlay(
+                        Circle().strokeBorder(
+                            state.isMuted ? Color.clear : Color.white.opacity(0.08),
+                            lineWidth: 0.5
+                        )
+                    )
+            }
+            .buttonStyle(.plain)
+
+            // 5. Compact paired Volume Down / Volume Up capsule with concentric inner icon padding
+            HStack(spacing: 0) {
+                Button(intent: TVVolumeStepIntent(delta: -1)) {
+                    Image(systemName: "speaker.minus.fill")
+                        .font(.system(size: iconSize - 2, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: volHalfWidth, height: buttonSize)
+                        .padding(.leading, 2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 0.75, height: buttonSize * 0.44)
+
+                Button(intent: TVVolumeStepIntent(delta: 1)) {
+                    Image(systemName: "speaker.plus.fill")
+                        .font(.system(size: iconSize - 2, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: volHalfWidth, height: buttonSize)
+                        .padding(.trailing, 2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .background(Capsule().fill(buttonFill))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+        }
+    }
+}
+
+public struct LiveActivityVolumeBadge: View {
+    public let level: Int
+    public let isMuted: Bool
+
+    public init(level: Int, isMuted: Bool) {
+        self.level = level
+        self.isMuted = isMuted
+    }
+
+    public var body: some View {
+        HStack(spacing: 3.5) {
+            Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(isMuted ? .white : .white.opacity(0.75))
+
+            Text(verbatim: "\(level)")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(isMuted ? .white.opacity(0.5) : .white.opacity(0.75))
+        }
+    }
+}
+
+public struct LiveActivityLiveBadge: View {
+    public let compact: Bool
+
+    public init(compact: Bool) {
+        self.compact = compact
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(Color(red: 1.0, green: 0.27, blue: 0.23))
+                .frame(width: compact ? 5.5 : 6, height: compact ? 5.5 : 6)
+            Text("LIVE")
+                .font(.system(size: compact ? 9.5 : 10, weight: .bold))
+                .tracking(0.4)
+                .foregroundStyle(.white)
+        }
+    }
+}
