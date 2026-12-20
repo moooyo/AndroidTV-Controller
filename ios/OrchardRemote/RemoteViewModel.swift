@@ -68,6 +68,12 @@ final class RemoteViewModel {
     private var volumeHUDTask: Task<Void, Never>?
     @ObservationIgnored private var volumeSync = VolumeSyncStateMachine()
     @ObservationIgnored private var volumeInFlightTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var companionVolumeMax: Int = 0
+    @ObservationIgnored private var directVolumeTarget: Int?
+    @ObservationIgnored private var pendingDirectVolumeTarget: Int?
+    @ObservationIgnored private var directVolumeInFlight: Bool = false
+    @ObservationIgnored private var directVolumeTask: Task<Void, Never>?
+    @ObservationIgnored private var directVolumeGuardUntil: Date = .distantPast
 
     // Pairing flow state
     var pairingState: PairingState = .idle
@@ -179,7 +185,7 @@ final class RemoteViewModel {
         #if DEBUG
         if let debugVolumeMaxOverride { return max(1, debugVolumeMaxOverride) }
         #endif
-        return max(1, remoteClient.volumeMax)
+        return max(1, max(remoteClient.volumeMax, companionVolumeMax))
     }
     var isMuted: Bool { remoteClient.isMuted }
 
@@ -493,6 +499,9 @@ final class RemoteViewModel {
             return existing
         }
         let client = CompanionClient(host: host, port: port, token: token, timeoutInterval: 5.0)
+        client.onVolumeUpdate = { [weak self] level, maxLevel, muted in
+            self?.handleCompanionVolumeConfirmation(level: level, max: maxLevel, muted: muted)
+        }
         self.companionClient = client
         return client
     }
@@ -711,8 +720,28 @@ final class RemoteViewModel {
 
     // MARK: - Hardware Volume Interception & Interactive HUD Sync
 
+    private var knownVolumeMax: Int {
+        max(remoteClient.volumeMax, companionVolumeMax)
+    }
+
+    private var canUseDirectCompanionVolume: Bool {
+        isCompanionConnected && companionClient?.token != nil && knownVolumeMax > 0
+    }
+
     private func handleHardwareVolumeStep(_ direction: HardwareVolumeController.Direction) {
         HapticsEngine.shared.navigationTick(intensity: 0.42)
+        if canUseDirectCompanionVolume {
+            let maxVol = knownVolumeMax
+            let base = directVolumeTarget ?? hudVolumeLevel
+            let next = min(maxVol, max(0, base + (direction == .up ? 1 : -1)))
+            directVolumeTarget = next
+            if hudVolumeLevel != next { hudVolumeLevel = next }
+            if next > 0 && hudIsMuted { hudIsMuted = false }
+            presentVolumeHUD(fromConsecutiveStep: showVolumeHUD)
+            enqueueDirectCompanionVolume(next)
+            return
+        }
+
         ensureVolumeSyncBaseline()
         let syncDir: VolumeStepDirection = (direction == .up) ? .up : .down
         let keyToDispatch = volumeSync.applyHardwareStep(syncDir)
@@ -724,6 +753,31 @@ final class RemoteViewModel {
     }
 
     func handleVolumeHUDDragChanged(level: Int) {
+        if canUseDirectCompanionVolume {
+            let maxVol = knownVolumeMax
+            let clamped = min(maxVol, max(0, level))
+            let previousDisplayed = hudVolumeLevel
+            volumeSync.isDragging = true
+            directVolumeTarget = clamped
+            if hudVolumeLevel != clamped { hudVolumeLevel = clamped }
+            if clamped > 0 && hudIsMuted { hudIsMuted = false }
+            if clamped != previousDisplayed {
+                HapticsEngine.shared.navigationTick(intensity: 0.38)
+            }
+            volumeHUDTask?.cancel()
+            volumeHUDTask = nil
+            if volumeHUDStage != .expanded {
+                volumeHUDStage = .expanded
+            }
+            if !showVolumeHUD {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                    showVolumeHUD = true
+                }
+            }
+            enqueueDirectCompanionVolume(clamped)
+            return
+        }
+
         ensureVolumeSyncBaseline()
         let previousDisplayed = volumeSync.displayedLevel
         let keyToDispatch = volumeSync.applyAbsoluteTarget(level, isDragging: true)
@@ -748,12 +802,18 @@ final class RemoteViewModel {
 
     func handleVolumeHUDDragEnded() {
         let keyToDispatch = volumeSync.endDragging()
-        syncDisplayedVolumeFromStateMachine()
+        if canUseDirectCompanionVolume {
+            if !directVolumeInFlight && pendingDirectVolumeTarget == nil {
+                directVolumeTarget = nil
+            }
+        } else {
+            syncDisplayedVolumeFromStateMachine()
+            if let keyToDispatch {
+                dispatchSingleFlightVolumeKey(keyToDispatch)
+            }
+        }
         if volumeHUDStage == .expanded {
             volumeHUDStage = .slim
-        }
-        if let keyToDispatch {
-            dispatchSingleFlightVolumeKey(keyToDispatch)
         }
         scheduleVolumeHUDHide()
     }
@@ -762,9 +822,56 @@ final class RemoteViewModel {
         HapticsEngine.shared.navigationTick(intensity: 0.62)
     }
 
+    private func enqueueDirectCompanionVolume(_ target: Int) {
+        pendingDirectVolumeTarget = target
+        directVolumeGuardUntil = Date().addingTimeInterval(0.35)
+        guard !directVolumeInFlight, let companion = companionClient else { return }
+
+        directVolumeInFlight = true
+        directVolumeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.directVolumeInFlight = false
+                self.directVolumeTask = nil
+                if self.pendingDirectVolumeTarget == nil && !self.volumeSync.isDragging {
+                    self.directVolumeTarget = nil
+                }
+            }
+            while let nextTarget = self.pendingDirectVolumeTarget, !Task.isCancelled {
+                self.pendingDirectVolumeTarget = nil
+                self.directVolumeGuardUntil = Date().addingTimeInterval(0.35)
+                do {
+                    try await companion.fastSetVolume(nextTarget, showUi: true)
+                } catch {
+                    self.pendingDirectVolumeTarget = nil
+                    self.directVolumeTarget = nil
+                    break
+                }
+            }
+        }
+    }
+
+    private func handleCompanionVolumeConfirmation(level: Int, max: Int, muted: Bool) {
+        if max > 0 {
+            companionVolumeMax = max
+        }
+        volumeSync.syncBaseline(level: level, max: max, muted: muted)
+        if directVolumeInFlight || pendingDirectVolumeTarget != nil || volumeSync.isDragging || Date() < directVolumeGuardUntil {
+            return
+        }
+        if hudVolumeLevel != level { hudVolumeLevel = level }
+        if hudIsMuted != muted { hudIsMuted = muted }
+    }
+
     private func handleTVVolumeConfirmation(level: Int, max: Int, muted: Bool) {
         volumeInFlightTimeoutTask?.cancel()
         volumeInFlightTimeoutTask = nil
+        if directVolumeInFlight || pendingDirectVolumeTarget != nil || Date() < directVolumeGuardUntil {
+            // While direct Companion set_volume is driving the TV, keep baseline updated without
+            // letting delayed Remote v2 notifications snap the 120Hz HUD backward.
+            volumeSync.syncBaseline(level: level, max: max, muted: muted)
+            return
+        }
         let nextKey = volumeSync.receiveConfirmation(level: level, max: max, muted: muted)
         syncDisplayedVolumeFromStateMachine()
         if let nextKey {
@@ -775,7 +882,8 @@ final class RemoteViewModel {
     private func dispatchSingleFlightVolumeKey(_ key: RemoteKeyCode) {
         volumeInFlightTimeoutTask?.cancel()
         volumeInFlightTimeoutTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 140_000_000)
+            // Allow 380ms for TVs whose InputDispatcher stalls 100-270ms per virtual-remote key.
+            try? await Task.sleep(nanoseconds: 380_000_000)
             guard !Task.isCancelled, let self else { return }
             self.volumeInFlightTimeoutTask = nil
             let nextKey = self.volumeSync.handleInFlightTimeout()
@@ -795,10 +903,10 @@ final class RemoteViewModel {
     }
 
     private func ensureVolumeSyncBaseline() {
-        if volumeSync.maxLevel == 0 && remoteClient.volumeMax > 0 {
+        if volumeSync.maxLevel == 0 && knownVolumeMax > 0 {
             volumeSync.syncBaseline(
                 level: remoteClient.volumeLevel,
-                max: remoteClient.volumeMax,
+                max: knownVolumeMax,
                 muted: remoteClient.isMuted
             )
         }
@@ -818,10 +926,16 @@ final class RemoteViewModel {
     private func resetVolumeSyncState() {
         volumeInFlightTimeoutTask?.cancel()
         volumeInFlightTimeoutTask = nil
+        directVolumeTask?.cancel()
+        directVolumeTask = nil
+        directVolumeInFlight = false
+        pendingDirectVolumeTarget = nil
+        directVolumeTarget = nil
+        directVolumeGuardUntil = .distantPast
         volumeSync.reset()
         volumeSync.syncBaseline(
             level: remoteClient.volumeLevel,
-            max: remoteClient.volumeMax,
+            max: knownVolumeMax,
             muted: remoteClient.isMuted
         )
         syncDisplayedVolumeFromStateMachine()

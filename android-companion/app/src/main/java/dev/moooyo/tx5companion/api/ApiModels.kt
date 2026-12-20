@@ -100,7 +100,9 @@ data class QueueSkipRequest(
 
 @Serializable
 data class VolumeActionRequest(
-    val action: String
+    val action: String,
+    val volume: Int? = null,
+    val showUi: Boolean? = null
 )
 
 @Serializable
@@ -182,6 +184,14 @@ data class WsPongEvent(
 )
 
 @Serializable
+data class WsVolumeEvent(
+    val type: String = "volume",
+    val volume: Int,
+    val maxVolume: Int,
+    val muted: Boolean
+)
+
+@Serializable
 data class RemotePairingPinResponse(
     val pin: String? = null
 )
@@ -208,5 +218,7 @@ data class WsClientCommand(
     val action: String? = null,
     val speed: Float? = null,
     val queueId: Long? = null,
-    val packageName: String? = null
+    val packageName: String? = null,
+    val volume: Int? = null,
+    val showUi: Boolean? = null
 )

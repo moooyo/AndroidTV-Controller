@@ -254,7 +254,11 @@ class CompanionHttpServer(
                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_request"))
                         return@post
                     }
-                    val status = mediaStateMonitor.adjustVolume(req.action)
+                    val status = if (req.action == "set" && req.volume != null) {
+                        mediaStateMonitor.setVolume(req.volume, showUi = req.showUi ?: true)
+                    } else {
+                        mediaStateMonitor.adjustVolume(req.action)
+                    }
                     if (status == null) {
                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_volume_action"))
                         return@post
@@ -372,6 +376,17 @@ class CompanionHttpServer(
             "set_speed" -> cmd.speed?.let { withContext(Dispatchers.IO) { mediaStateMonitor.setPlaybackSpeed(it) } }
             "skip_queue_item" -> cmd.queueId?.let { withContext(Dispatchers.IO) { mediaStateMonitor.skipToQueueItem(it) } }
             "launch_app" -> cmd.packageName?.let { withContext(Dispatchers.IO) { appDockManager.launchApp(it) } }
+            "set_volume" -> cmd.volume?.let { target ->
+                val status = withContext(Dispatchers.IO) {
+                    mediaStateMonitor.setVolume(target, showUi = cmd.showUi ?: true)
+                }
+                val event = WsVolumeEvent(
+                    volume = status.volume,
+                    maxVolume = status.maxVolume,
+                    muted = status.muted
+                )
+                sendReply(CompanionJson.encodeToString(WsVolumeEvent.serializer(), event))
+            }
             "ping" -> {
                 val pong = WsPongEvent(timestampMs = System.currentTimeMillis())
                 sendReply(CompanionJson.encodeToString(WsPongEvent.serializer(), pong))

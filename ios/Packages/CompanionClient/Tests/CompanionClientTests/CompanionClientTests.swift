@@ -140,6 +140,10 @@ struct CompanionModelTests {
         let pongJSON = #"{"type":"pong","timestampMs":1734681234567}"#
         let pongEnvelope = try JSONDecoder().decode(CompanionServerEnvelope.self, from: Data(pongJSON.utf8))
         #expect(pongEnvelope.event == .pong(timestampMs: 1_734_681_234_567))
+
+        let volumeEventJSON = #"{"type":"volume","volume":16,"maxVolume":25,"muted":false}"#
+        let volumeEnvelope = try JSONDecoder().decode(CompanionServerEnvelope.self, from: Data(volumeEventJSON.utf8))
+        #expect(volumeEnvelope.event == .volume(volume: 16, maxVolume: 25, muted: false))
     }
 
     @Test("Encode WebSocket client commands matching companion-api.md schema")
@@ -174,6 +178,11 @@ struct CompanionModelTests {
         let launch = try decodeDict(.launchApp(packageName: "com.edde746.plezy"))
         #expect(launch["type"] as? String == "launch_app")
         #expect(launch["packageName"] as? String == "com.edde746.plezy")
+
+        let setVol = try decodeDict(.setVolume(volume: 18, showUi: true))
+        #expect(setVol["type"] as? String == "set_volume")
+        #expect(setVol["volume"] as? Int == 18)
+        #expect(setVol["showUi"] as? Bool == true)
 
         let ping = try decodeDict(.ping)
         #expect(ping["type"] as? String == "ping")

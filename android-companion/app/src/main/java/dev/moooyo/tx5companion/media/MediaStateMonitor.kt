@@ -308,6 +308,21 @@ class MediaStateMonitor(
         return getVolumeStatus()
     }
 
+    /**
+     * Directly sets STREAM_MUSIC volume via AudioManager, completely bypassing virtual-remote
+     * uinput / InputDispatcher / vendor PhoneWindowManager hooks that stall 100-270ms per key.
+     */
+    fun setVolume(targetVolume: Int, showUi: Boolean = true): VolumeStatusResponse {
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val clamped = targetVolume.coerceIn(0, maxVolume)
+        if (clamped > 0 && audioManager.isStreamMute(AudioManager.STREAM_MUSIC)) {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        }
+        val flags = if (showUi) AudioManager.FLAG_SHOW_UI else 0
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, flags)
+        return getVolumeStatus()
+    }
+
     private fun tryAttachSessionListener() {
         try {
             if (!sessionListenerRegistered) {

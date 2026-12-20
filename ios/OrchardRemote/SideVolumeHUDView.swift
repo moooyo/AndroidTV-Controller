@@ -89,13 +89,10 @@ struct SideVolumeHUDView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             ZStack(alignment: .bottom) {
-                // Dark smoked translucent track matching iOS SBVolumeHUDView
+                // Pure GPU-composited dark smoked pill matching iOS SBVolumeHUDView on OLED
+                // without per-frame UIVisualEffectView live blur recomputation during 120Hz animations.
                 Capsule()
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        Capsule()
-                            .fill(Color(white: 0.16).opacity(0.68))
-                    )
+                    .fill(Color(white: 0.20, opacity: 0.88))
 
                 // Track-layer speaker glyph (visible in light tint when fill is below icon)
                 if effectiveStage == .expanded {

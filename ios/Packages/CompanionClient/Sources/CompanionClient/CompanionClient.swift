@@ -50,6 +50,8 @@ public final class CompanionClient {
     public private(set) var nowPlaying: NowPlayingState = .idle
     public private(set) var apps: [TVAppItem] = []
     public private(set) var lastPongAt: Date?
+    @ObservationIgnored
+    public var onVolumeUpdate: (@MainActor (_ level: Int, _ max: Int, _ muted: Bool) -> Void)?
 
     // MARK: - Endpoint Configuration
 
@@ -293,6 +295,21 @@ public final class CompanionClient {
     }
 
     @discardableResult
+    public func setVolume(_ volume: Int, showUi: Bool = true) async throws -> VolumeStatusResponse {
+        struct Payload: Encodable {
+            let action: String
+            let volume: Int
+            let showUi: Bool
+        }
+        return try await sendHTTP(
+            method: "POST",
+            path: "/api/system/volume",
+            body: Payload(action: "set", volume: volume, showUi: showUi),
+            requiresAuth: true
+        )
+    }
+
+    @discardableResult
     public func sendText(_ text: String, replace: Bool = true, submitEnter: Bool = false) async throws -> CompanionActionResponse {
         struct Payload: Encodable {
             let text: String
@@ -350,10 +367,17 @@ public final class CompanionClient {
             return try await skipToQueueItem(queueId)
         case .launchApp(let packageName):
             return try await launchApp(packageName: packageName)
+        case .setVolume(let volume, let showUi):
+            _ = try await setVolume(volume, showUi: showUi)
+            return CompanionActionResponse(ok: true)
         case .ping:
             _ = try await health()
             return CompanionActionResponse(ok: true)
         }
+    }
+
+    public func fastSetVolume(_ volume: Int, showUi: Bool = true) async throws {
+        _ = try await sendCommandWithFallback(.setVolume(volume: volume, showUi: showUi))
     }
 
     public func fastSeek(positionMs: Int64) async throws {
@@ -551,6 +575,8 @@ public final class CompanionClient {
             if self.nowPlaying != state {
                 self.nowPlaying = state
             }
+        case .volume(let level, let maxLevel, let muted):
+            onVolumeUpdate?(level, maxLevel, muted)
         case .pong:
             self.lastPongAt = Date()
         case .unknown:

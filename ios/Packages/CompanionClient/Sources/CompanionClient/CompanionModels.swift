@@ -330,6 +330,7 @@ public struct PowerModeStatusResponse: Codable, Sendable, Equatable {
 
 public enum CompanionServerEvent: Sendable, Equatable {
     case nowPlaying(NowPlayingState)
+    case volume(volume: Int, maxVolume: Int, muted: Bool)
     case pong(timestampMs: Int64)
     case unknown(type: String)
 }
@@ -338,11 +339,24 @@ public struct CompanionServerEnvelope: Codable, Sendable, Equatable {
     public let type: String
     public let payload: NowPlayingState?
     public let timestampMs: Int64?
+    public let volume: Int?
+    public let maxVolume: Int?
+    public let muted: Bool?
 
-    public init(type: String, payload: NowPlayingState? = nil, timestampMs: Int64? = nil) {
+    public init(
+        type: String,
+        payload: NowPlayingState? = nil,
+        timestampMs: Int64? = nil,
+        volume: Int? = nil,
+        maxVolume: Int? = nil,
+        muted: Bool? = nil
+    ) {
         self.type = type
         self.payload = payload
         self.timestampMs = timestampMs
+        self.volume = volume
+        self.maxVolume = maxVolume
+        self.muted = muted
     }
 
     public var event: CompanionServerEvent {
@@ -350,6 +364,11 @@ public struct CompanionServerEnvelope: Codable, Sendable, Equatable {
         case "now_playing":
             if let payload {
                 return .nowPlaying(payload)
+            }
+            return .unknown(type: type)
+        case "volume":
+            if let volume, let maxVolume, let muted {
+                return .volume(volume: volume, maxVolume: maxVolume, muted: muted)
             }
             return .unknown(type: type)
         case "pong":
@@ -367,6 +386,7 @@ public enum CompanionClientCommand: Sendable, Equatable, Encodable {
     case setSpeed(speed: Double)
     case skipQueueItem(queueId: Int64)
     case launchApp(packageName: String)
+    case setVolume(volume: Int, showUi: Bool = true)
     case ping
 
     private enum CodingKeys: String, CodingKey {
@@ -377,6 +397,8 @@ public enum CompanionClientCommand: Sendable, Equatable, Encodable {
         case speed
         case queueId
         case packageName
+        case volume
+        case showUi
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -400,6 +422,10 @@ public enum CompanionClientCommand: Sendable, Equatable, Encodable {
         case .launchApp(let packageName):
             try c.encode("launch_app", forKey: .type)
             try c.encode(packageName, forKey: .packageName)
+        case .setVolume(let volume, let showUi):
+            try c.encode("set_volume", forKey: .type)
+            try c.encode(volume, forKey: .volume)
+            try c.encode(showUi, forKey: .showUi)
         case .ping:
             try c.encode("ping", forKey: .type)
         }

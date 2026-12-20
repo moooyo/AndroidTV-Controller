@@ -20,10 +20,10 @@ final class HardwareVolumeController: NSObject {
 
     var onVolumeStep: ((Direction) -> Void)?
 
-    private let safeMinVolume: Float = 0.15
-    private let safeMaxVolume: Float = 0.85
+    private let safeMinVolume: Float = 0.07
+    private let safeMaxVolume: Float = 0.93
     private let anchorVolume: Float = 0.50
-    private let idleResetDelay: TimeInterval = 0.35
+    private let idleResetDelay: TimeInterval = 0.45
     private let boundaryResetDelay: TimeInterval = 0.015
     private let resetSuppressWindow: TimeInterval = 0.25
     private let volumeEpsilon: Float = 0.001
