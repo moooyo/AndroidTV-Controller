@@ -6,6 +6,7 @@ import UIKit
 enum UIPreviewScene: String {
     case idle
     case playingVod = "playing"
+    case volumeDrag = "volume-drag"
     case playingLive = "live"
     case appsPopover = "apps"
     case infoSheet = "info"
@@ -78,7 +79,31 @@ struct DebugPreviewRootView: View {
                 ],
                 timestampMs: Int64(Date().timeIntervalSince1970 * 1000)
             )
-            viewModel.showVolumeHUD = true
+            viewModel.setDebugVolumePreview(level: 16, maxLevel: 25, expanded: false)
+        case .volumeDrag:
+            viewModel.debugNowPlayingOverride = NowPlayingState(
+                tier: .session,
+                packageName: "com.edde746.plezy",
+                appName: "Plezy",
+                title: "Arcane • S2 E9 — The Dirt Under Your Nails",
+                subtitle: "Season 2 Finale",
+                isPlaying: true,
+                positionMs: 980_000,
+                bufferedPositionMs: 1_650_000,
+                durationMs: 2_460_000,
+                isLive: false,
+                playbackSpeed: 1.5,
+                canSeek: true,
+                canPause: true,
+                canSkipNext: true,
+                canSkipPrevious: true,
+                canSetPlaybackSpeed: true,
+                queue: [
+                    MediaQueueItem(queueId: 1, title: "Behind the Scenes: Piltover Art Direction", subtitle: "12:04")
+                ],
+                timestampMs: Int64(Date().timeIntervalSince1970 * 1000)
+            )
+            viewModel.setDebugVolumePreview(level: 16, maxLevel: 25, expanded: true)
         case .playingLive:
             viewModel.debugNowPlayingOverride = NowPlayingState(
                 tier: .audioFallback,

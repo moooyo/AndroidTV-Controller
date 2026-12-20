@@ -116,6 +116,17 @@ final class RemoteViewModel {
     #if DEBUG
     var debugNowPlayingOverride: NowPlayingState?
     var debugAppsOverride: [TVAppItem]?
+    var debugVolumeMaxOverride: Int?
+    var debugForceVolumeHUDExpanded: Bool = false
+
+    func setDebugVolumePreview(level: Int, maxLevel: Int, isMuted: Bool = false, expanded: Bool = false) {
+        debugVolumeMaxOverride = maxLevel
+        debugForceVolumeHUDExpanded = expanded
+        volumeSync.syncBaseline(level: level, max: maxLevel, muted: isMuted)
+        hudVolumeLevel = level
+        hudIsMuted = isMuted
+        showVolumeHUD = true
+    }
     #endif
 
     var nowPlaying: NowPlayingState {
@@ -159,7 +170,12 @@ final class RemoteViewModel {
     }
 
     var volumeLevel: Int { remoteClient.volumeLevel }
-    var volumeMax: Int { max(1, remoteClient.volumeMax) }
+    var volumeMax: Int {
+        #if DEBUG
+        if let debugVolumeMaxOverride { return max(1, debugVolumeMaxOverride) }
+        #endif
+        return max(1, remoteClient.volumeMax)
+    }
     var isMuted: Bool { remoteClient.isMuted }
 
     // MARK: - Initialization

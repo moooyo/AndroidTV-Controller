@@ -8,8 +8,19 @@ struct SideVolumeHUDView: View {
     let isMuted: Bool
     var onDragChanged: ((Int) -> Void)? = nil
     var onDragEnded: (() -> Void)? = nil
+    #if DEBUG
+    var debugForceExpanded: Bool = false
+    #endif
 
     @State private var isDragging = false
+
+    private var isExpanded: Bool {
+        #if DEBUG
+        return isDragging || debugForceExpanded
+        #else
+        return isDragging
+        #endif
+    }
 
     private let touchWidth: CGFloat = 44
     private let touchHeight: CGFloat = 164
@@ -18,8 +29,8 @@ struct SideVolumeHUDView: View {
     private let collapsedHeight: CGFloat = 132
     private let expandedHeight: CGFloat = 148
 
-    private var activeWidth: CGFloat { isDragging ? expandedWidth : collapsedWidth }
-    private var activeHeight: CGFloat { isDragging ? expandedHeight : collapsedHeight }
+    private var activeWidth: CGFloat { isExpanded ? expandedWidth : collapsedWidth }
+    private var activeHeight: CGFloat { isExpanded ? expandedHeight : collapsedHeight }
 
     private var fillFraction: CGFloat {
         guard !isMuted, maxLevel > 0 else { return 0 }
@@ -30,11 +41,11 @@ struct SideVolumeHUDView: View {
         ZStack(alignment: .leading) {
             ZStack(alignment: .bottom) {
                 Capsule()
-                    .fill(Color.white.opacity(isDragging ? 0.22 : 0.16))
+                    .fill(Color.white.opacity(isExpanded ? 0.22 : 0.16))
                     .overlay(
                         Capsule()
                             .strokeBorder(
-                                Color.white.opacity(isDragging ? 0.24 : 0.0),
+                                Color.white.opacity(isExpanded ? 0.24 : 0.0),
                                 lineWidth: 0.5
                             )
                     )
@@ -48,7 +59,7 @@ struct SideVolumeHUDView: View {
             .clipShape(Capsule())
             .shadow(color: .black.opacity(0.65), radius: 10, x: 0, y: 2)
             .padding(.leading, 6)
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isExpanded)
         }
         .frame(width: touchWidth, height: touchHeight, alignment: .leading)
         .contentShape(Rectangle())
