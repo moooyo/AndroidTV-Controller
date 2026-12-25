@@ -202,19 +202,22 @@ struct ATVProtocolMessageTests {
         )
         #expect(try RemoteMessage(decoding: volume.encode()) == volume)
 
-        let imeBatch = RemoteMessage(
-            remoteImeBatchEdit: RemoteImeBatchEdit(
-                imeCounter: 7,
-                fieldCounter: 3,
-                editInfo: [
-                    RemoteEditInfo(
-                        insert: 1,
-                        textFieldStatus: RemoteImeObject(start: 0, end: 0, value: "Hello 客厅电视")
-                    )
-                ]
-            )
+        let batchPayload = RemoteImeBatchEdit(
+            imeCounter: 7,
+            fieldCounter: 3,
+            editInfo: [
+                RemoteEditInfo(
+                    textFieldStatus: RemoteImeObject(start: 0, end: 2, value: "Hello 客厅电视")
+                )
+            ]
         )
-        #expect(try RemoteMessage(decoding: imeBatch.encode()) == imeBatch)
+        #expect(try RemoteImeBatchEdit(decoding: batchPayload.encode()) == batchPayload)
+        // Verify RemoteEditInfo encodes ONLY field 2 (no bogus varint field 1).
+        let editBytes = batchPayload.editInfo[0].encode()
+        #expect(editBytes.first == 0x12) // (2 << 3) | 2
+        // Verify Client -> Server outer field 21 tag = (21 << 3) | 2 = 0xAA 0x01.
+        let imeBatchWire = RemoteMessage(remoteImeBatchEdit: batchPayload).encode()
+        #expect(Array(imeBatchWire.prefix(2)) == [0xAA, 0x01])
 
         let imeKey = RemoteMessage(
             remoteImeKeyInject: RemoteImeKeyInject(
@@ -224,12 +227,35 @@ struct ATVProtocolMessageTests {
         )
         #expect(try RemoteMessage(decoding: imeKey.encode()) == imeKey)
 
-        let imeShow = RemoteMessage(
-            remoteImeShowRequest: RemoteImeShowRequest(
-                remoteTextFieldStatus: RemoteTextFieldStatus(counterField: 9, value: "", label: "Query")
+        // Server -> Client field 21: RemoteImeShowWindow (shown: true / false)
+        let imeShowTrue = RemoteMessage(
+            remoteImeShowWindow: RemoteImeShowWindow(shown: true, val2: 1)
+        )
+        #expect(try RemoteMessage(decoding: imeShowTrue.encode()) == imeShowTrue)
+
+        let imeShowFalse = RemoteMessage(
+            remoteImeShowWindow: RemoteImeShowWindow(shown: false, val2: 0)
+        )
+        let decodedShowFalse = try RemoteMessage(decoding: imeShowFalse.encode())
+        #expect(decodedShowFalse.remoteImeShowWindow == RemoteImeShowWindow(shown: false, val2: 0))
+
+        // Server -> Client field 22: RemoteImeTextFieldUpdate (field 1 bool, field 2 RemoteTextFieldStatus)
+        let imeUpdate = RemoteMessage(
+            remoteImeTextFieldUpdate: RemoteImeTextFieldUpdate(
+                isFromThisClient: true,
+                textFieldStatus: RemoteTextFieldStatus(counterField: 247, value: "哈哈", start: 2, end: 2, label: "Search")
             )
         )
-        #expect(try RemoteMessage(decoding: imeShow.encode()) == imeShow)
+        let imeUpdateWire = imeUpdate.encode()
+        // Outer field 22 tag = (22 << 3) | 2 = 0xB2 0x01
+        #expect(Array(imeUpdateWire.prefix(2)) == [0xB2, 0x01])
+        #expect(try RemoteMessage(decoding: imeUpdateWire) == imeUpdate)
+
+        // Server -> Client field 23: RemoteImeSelection
+        let imeSel = RemoteMessage(
+            remoteImeSelectionUpdate: RemoteImeSelection(start: 2, end: 2)
+        )
+        #expect(try RemoteMessage(decoding: imeSel.encode()) == imeSel)
 
         let appLink = RemoteMessage(
             remoteAppLinkLaunchRequest: RemoteAppLinkLaunchRequest(appLink: "https://youtube.com")
@@ -240,6 +266,77 @@ struct ATVProtocolMessageTests {
             remoteError: RemoteError(value: true, message: keyInject)
         )
         #expect(try RemoteMessage(decoding: recursiveError.encode()) == recursiveError)
+    }
+
+    @Test("ATVRemoteClient advances fieldCounter and preserves imeText across TV field-22 updates")
+    @MainActor
+    func imeFieldCounterAndReplaceTextLifecycle() throws {
+        let client = ATVRemoteClient()
+
+        // 1. TV opens Plezy search box: Field 20 (RemoteImeKeyInject) + Field 21 (RemoteImeShowWindow shown=true)
+        client.applyIncomingImeMessage(
+            RemoteMessage(
+                remoteImeKeyInject: RemoteImeKeyInject(
+                    appInfo: RemoteAppInfo(counter: 12, label: "Plezy", appPackage: "com.edde746.plezy"),
+                    textFieldStatus: RemoteTextFieldStatus(counterField: 241, value: "")
+                )
+            )
+        )
+        client.applyIncomingImeMessage(
+            RemoteMessage(remoteImeShowWindow: RemoteImeShowWindow(shown: true))
+        )
+        #expect(client.imeCounter == 12)
+        #expect(client.fieldCounter == 241)
+        #expect(client.imeText == "")
+        #expect(client.imeActive == true)
+        #expect(client.imeShowGeneration == 1)
+
+        // 2. First replacement replaces [0, 0] with "哈哈" using fieldCounter 241.
+        let batch1 = client.makeReplaceTextBatch("哈哈")
+        #expect(batch1.imeCounter == 12)
+        #expect(batch1.fieldCounter == 241)
+        #expect(batch1.editInfo == [RemoteEditInfo(textFieldStatus: RemoteImeObject(start: 0, end: 0, value: "哈哈"))])
+
+        // 3. TV echoes Field 22 (raw wire decode) advancing fieldCounter 241 -> 247 with value "哈哈".
+        let rawField22 = RemoteMessage(
+            remoteImeTextFieldUpdate: RemoteImeTextFieldUpdate(
+                isFromThisClient: true,
+                textFieldStatus: RemoteTextFieldStatus(counterField: 247, value: "哈哈", start: 2, end: 2)
+            )
+        ).encode()
+        let decodedField22 = try RemoteMessage(decoding: rawField22)
+        client.applyIncomingImeMessage(decodedField22)
+
+        #expect(client.fieldCounter == 247)
+        #expect(client.imeText == "哈哈")
+        #expect(client.imeActive == true)
+        #expect(client.imeShowGeneration == 1) // Text echoes must not re-trigger keyboard show generation.
+
+        // 4. Subsequent replacement uses updated fieldCounter 247 and full UTF-16 length 2 (not 0!).
+        let batch2 = client.makeReplaceTextBatch("哈利波特")
+        #expect(batch2.fieldCounter == 247)
+        #expect(batch2.editInfo == [RemoteEditInfo(textFieldStatus: RemoteImeObject(start: 0, end: 2, value: "哈利波特"))])
+
+        // 5. TV hides IME window on same field: imeActive becomes false, imeText/fieldCounter stay intact.
+        client.applyIncomingImeMessage(
+            RemoteMessage(remoteImeShowWindow: RemoteImeShowWindow(shown: false))
+        )
+        #expect(client.imeActive == false)
+        #expect(client.fieldCounter == 247)
+        #expect(client.imeText == "哈哈")
+
+        // 6. TV moves focus out of editable input (Field 20 with nil textFieldStatus): resets field state.
+        client.applyIncomingImeMessage(
+            RemoteMessage(
+                remoteImeKeyInject: RemoteImeKeyInject(
+                    appInfo: RemoteAppInfo(counter: 13, label: "Plezy", appPackage: "com.edde746.plezy"),
+                    textFieldStatus: nil
+                )
+            )
+        )
+        #expect(client.imeCounter == 13)
+        #expect(client.fieldCounter == 0)
+        #expect(client.imeText == "")
     }
 }
 

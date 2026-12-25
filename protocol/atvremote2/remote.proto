@@ -113,9 +113,22 @@ message RemoteImeObject {
   string value = 3;
 }
 
+message RemoteImeSelection {
+  int32 start = 1;
+  int32 end = 2;
+}
+
+message RemoteImeAction {
+  int32 action = 1;
+}
+
+// Oneof edit operation inside RemoteImeBatchEdit.
 message RemoteEditInfo {
-  int32 insert = 1;
-  RemoteImeObject text_field_status = 2;
+  oneof edit {
+    RemoteImeSelection selection = 1;
+    RemoteImeObject text_field_status = 2;
+    RemoteImeAction editor_action = 5;
+  }
 }
 
 message RemoteImeBatchEdit {
@@ -124,8 +137,16 @@ message RemoteImeBatchEdit {
   repeated RemoteEditInfo edit_info = 3;
 }
 
-message RemoteImeShowRequest {
-  RemoteTextFieldStatus remote_text_field_status = 1;
+// Server -> Client field 21: TV IME window visibility change (onWindowShown / onWindowHidden).
+message RemoteImeShowWindow {
+  bool shown = 1;
+  int32 val2 = 2;
+}
+
+// Server -> Client field 22: TV text field content/counter update (onUpdateExtractedText).
+message RemoteImeTextFieldUpdate {
+  bool is_from_this_client = 1;
+  RemoteTextFieldStatus text_field_status = 2;
 }
 
 message RemoteStart {
@@ -157,8 +178,10 @@ message RemoteMessage {
   RemotePingResponse remote_ping_response = 9;
   RemoteKeyInject remote_key_inject = 10;
   RemoteImeKeyInject remote_ime_key_inject = 20;
+  // Client -> Server: RemoteImeBatchEdit. Server -> Client: RemoteImeShowWindow.
   RemoteImeBatchEdit remote_ime_batch_edit = 21;
-  RemoteImeShowRequest remote_ime_show_request = 22;
+  RemoteImeTextFieldUpdate remote_ime_text_field_update = 22;
+  RemoteImeSelection remote_ime_selection_update = 23;
   RemoteStart remote_start = 40;
   RemoteSetVolumeLevel remote_set_volume_level = 50;
   RemoteAdjustVolumeLevel remote_adjust_volume_level = 51;

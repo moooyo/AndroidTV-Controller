@@ -31,6 +31,7 @@ struct ContentView: View {
                         onNavigate: viewModel.navigate,
                         onSelectTap: viewModel.selectTap,
                         onTextEdited: viewModel.handleLocalKeyboardEdit,
+                        onComposingChanged: viewModel.handleLocalKeyboardComposingChanged,
                         onSubmit: { text in
                             viewModel.sendTextToTV(text)
                             viewModel.dismissKeyboard(closeTVInput: false)

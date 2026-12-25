@@ -912,37 +912,107 @@ public struct RemoteImeObject: ProtoMessage {
     }
 }
 
-public struct RemoteEditInfo: ProtoMessage {
-    public var insert: Int32
-    public var textFieldStatus: RemoteImeObject?
+public struct RemoteImeSelection: ProtoMessage {
+    public var start: Int32
+    public var end: Int32
 
-    public init(insert: Int32 = 0, textFieldStatus: RemoteImeObject? = nil) {
-        self.insert = insert
-        self.textFieldStatus = textFieldStatus
+    public init(start: Int32 = 0, end: Int32 = 0) {
+        self.start = start
+        self.end = end
     }
 
     public func encode() -> Data {
         var encoder = ProtoEncoder()
-        encoder.writeInt32(insert, fieldNumber: 1)
-        if let textFieldStatus {
+        encoder.writeInt32(start, fieldNumber: 1)
+        encoder.writeInt32(end, fieldNumber: 2)
+        return encoder.data
+    }
+
+    public init(decoding data: Data) throws {
+        var decoder = ProtoDecoder(data: data)
+        var start: Int32 = 0
+        var end: Int32 = 0
+        while let (field, wire) = try decoder.readTag() {
+            switch (field, wire) {
+            case (1, .varint): start = try decoder.readInt32()
+            case (2, .varint): end = try decoder.readInt32()
+            default: try decoder.skipField(wireType: wire)
+            }
+        }
+        self.start = start
+        self.end = end
+    }
+}
+
+public struct RemoteImeAction: ProtoMessage {
+    public var action: Int32
+
+    public init(action: Int32 = 0) {
+        self.action = action
+    }
+
+    public func encode() -> Data {
+        var encoder = ProtoEncoder()
+        encoder.writeInt32(action, fieldNumber: 1)
+        return encoder.data
+    }
+
+    public init(decoding data: Data) throws {
+        var decoder = ProtoDecoder(data: data)
+        var action: Int32 = 0
+        while let (field, wire) = try decoder.readTag() {
+            switch (field, wire) {
+            case (1, .varint): action = try decoder.readInt32()
+            default: try decoder.skipField(wireType: wire)
+            }
+        }
+        self.action = action
+    }
+}
+
+public struct RemoteEditInfo: ProtoMessage {
+    public var selection: RemoteImeSelection?
+    public var textFieldStatus: RemoteImeObject?
+    public var editorAction: RemoteImeAction?
+
+    public init(
+        selection: RemoteImeSelection? = nil,
+        textFieldStatus: RemoteImeObject? = nil,
+        editorAction: RemoteImeAction? = nil
+    ) {
+        self.selection = selection
+        self.textFieldStatus = textFieldStatus
+        self.editorAction = editorAction
+    }
+
+    public func encode() -> Data {
+        var encoder = ProtoEncoder()
+        if let selection {
+            encoder.writeMessage(selection.encode(), fieldNumber: 1)
+        } else if let textFieldStatus {
             encoder.writeMessage(textFieldStatus.encode(), fieldNumber: 2)
+        } else if let editorAction {
+            encoder.writeMessage(editorAction.encode(), fieldNumber: 5)
         }
         return encoder.data
     }
 
     public init(decoding data: Data) throws {
         var decoder = ProtoDecoder(data: data)
-        var insert: Int32 = 0
+        var selection: RemoteImeSelection?
         var textFieldStatus: RemoteImeObject?
+        var editorAction: RemoteImeAction?
         while let (field, wire) = try decoder.readTag() {
             switch (field, wire) {
-            case (1, .varint): insert = try decoder.readInt32()
+            case (1, .lengthDelimited): selection = try RemoteImeSelection(decoding: try decoder.readBytes())
             case (2, .lengthDelimited): textFieldStatus = try RemoteImeObject(decoding: try decoder.readBytes())
+            case (5, .lengthDelimited): editorAction = try RemoteImeAction(decoding: try decoder.readBytes())
             default: try decoder.skipField(wireType: wire)
             }
         }
-        self.insert = insert
+        self.selection = selection
         self.textFieldStatus = textFieldStatus
+        self.editorAction = editorAction
     }
 }
 
@@ -986,31 +1056,69 @@ public struct RemoteImeBatchEdit: ProtoMessage {
     }
 }
 
-public struct RemoteImeShowRequest: ProtoMessage {
-    public var remoteTextFieldStatus: RemoteTextFieldStatus?
+public struct RemoteImeShowWindow: ProtoMessage {
+    public var shown: Bool
+    public var val2: Int32
 
-    public init(remoteTextFieldStatus: RemoteTextFieldStatus? = nil) {
-        self.remoteTextFieldStatus = remoteTextFieldStatus
+    public init(shown: Bool = false, val2: Int32 = 0) {
+        self.shown = shown
+        self.val2 = val2
     }
 
     public func encode() -> Data {
         var encoder = ProtoEncoder()
-        if let remoteTextFieldStatus {
-            encoder.writeMessage(remoteTextFieldStatus.encode(), fieldNumber: 1)
+        encoder.writeBool(shown, fieldNumber: 1)
+        encoder.writeInt32(val2, fieldNumber: 2)
+        return encoder.data
+    }
+
+    public init(decoding data: Data) throws {
+        var decoder = ProtoDecoder(data: data)
+        var shown = false
+        var val2: Int32 = 0
+        while let (field, wire) = try decoder.readTag() {
+            switch (field, wire) {
+            case (1, .varint): shown = try decoder.readBool()
+            case (2, .varint): val2 = try decoder.readInt32()
+            default: try decoder.skipField(wireType: wire)
+            }
+        }
+        self.shown = shown
+        self.val2 = val2
+    }
+}
+
+public struct RemoteImeTextFieldUpdate: ProtoMessage {
+    public var isFromThisClient: Bool
+    public var textFieldStatus: RemoteTextFieldStatus?
+
+    public init(isFromThisClient: Bool = false, textFieldStatus: RemoteTextFieldStatus? = nil) {
+        self.isFromThisClient = isFromThisClient
+        self.textFieldStatus = textFieldStatus
+    }
+
+    public func encode() -> Data {
+        var encoder = ProtoEncoder()
+        encoder.writeBool(isFromThisClient, fieldNumber: 1)
+        if let textFieldStatus {
+            encoder.writeMessage(textFieldStatus.encode(), fieldNumber: 2)
         }
         return encoder.data
     }
 
     public init(decoding data: Data) throws {
         var decoder = ProtoDecoder(data: data)
+        var isFromThisClient = false
         var status: RemoteTextFieldStatus?
         while let (field, wire) = try decoder.readTag() {
             switch (field, wire) {
-            case (1, .lengthDelimited): status = try RemoteTextFieldStatus(decoding: try decoder.readBytes())
+            case (1, .varint): isFromThisClient = try decoder.readBool()
+            case (2, .lengthDelimited): status = try RemoteTextFieldStatus(decoding: try decoder.readBytes())
             default: try decoder.skipField(wireType: wire)
             }
         }
-        self.remoteTextFieldStatus = status
+        self.isFromThisClient = isFromThisClient
+        self.textFieldStatus = status
     }
 }
 
@@ -1164,8 +1272,14 @@ public struct RemoteMessage: ProtoMessage {
     public var remotePingResponse: RemotePingResponse?
     public var remoteKeyInject: RemoteKeyInject?
     public var remoteImeKeyInject: RemoteImeKeyInject?
+    /// Outgoing Client -> TV field 21 batch edit.
     public var remoteImeBatchEdit: RemoteImeBatchEdit?
-    public var remoteImeShowRequest: RemoteImeShowRequest?
+    /// Incoming TV -> Client field 21 IME window visibility state.
+    public var remoteImeShowWindow: RemoteImeShowWindow?
+    /// Incoming TV -> Client field 22 text field content & counter update.
+    public var remoteImeTextFieldUpdate: RemoteImeTextFieldUpdate?
+    /// Incoming TV -> Client field 23 selection range update.
+    public var remoteImeSelectionUpdate: RemoteImeSelection?
     public var remoteStart: RemoteStart?
     public var remoteSetVolumeLevel: RemoteSetVolumeLevel?
     public var remoteAdjustVolumeLevel: RemoteAdjustVolumeLevel?
@@ -1180,7 +1294,9 @@ public struct RemoteMessage: ProtoMessage {
         remoteKeyInject: RemoteKeyInject? = nil,
         remoteImeKeyInject: RemoteImeKeyInject? = nil,
         remoteImeBatchEdit: RemoteImeBatchEdit? = nil,
-        remoteImeShowRequest: RemoteImeShowRequest? = nil,
+        remoteImeShowWindow: RemoteImeShowWindow? = nil,
+        remoteImeTextFieldUpdate: RemoteImeTextFieldUpdate? = nil,
+        remoteImeSelectionUpdate: RemoteImeSelection? = nil,
         remoteStart: RemoteStart? = nil,
         remoteSetVolumeLevel: RemoteSetVolumeLevel? = nil,
         remoteAdjustVolumeLevel: RemoteAdjustVolumeLevel? = nil,
@@ -1194,7 +1310,9 @@ public struct RemoteMessage: ProtoMessage {
         self.remoteKeyInject = remoteKeyInject
         self.remoteImeKeyInject = remoteImeKeyInject
         self.remoteImeBatchEdit = remoteImeBatchEdit
-        self.remoteImeShowRequest = remoteImeShowRequest
+        self.remoteImeShowWindow = remoteImeShowWindow
+        self.remoteImeTextFieldUpdate = remoteImeTextFieldUpdate
+        self.remoteImeSelectionUpdate = remoteImeSelectionUpdate
         self.remoteStart = remoteStart
         self.remoteSetVolumeLevel = remoteSetVolumeLevel
         self.remoteAdjustVolumeLevel = remoteAdjustVolumeLevel
@@ -1226,9 +1344,14 @@ public struct RemoteMessage: ProtoMessage {
         }
         if let remoteImeBatchEdit {
             encoder.writeMessage(remoteImeBatchEdit.encode(), fieldNumber: 21)
+        } else if let remoteImeShowWindow {
+            encoder.writeMessage(remoteImeShowWindow.encode(), fieldNumber: 21)
         }
-        if let remoteImeShowRequest {
-            encoder.writeMessage(remoteImeShowRequest.encode(), fieldNumber: 22)
+        if let remoteImeTextFieldUpdate {
+            encoder.writeMessage(remoteImeTextFieldUpdate.encode(), fieldNumber: 22)
+        }
+        if let remoteImeSelectionUpdate {
+            encoder.writeMessage(remoteImeSelectionUpdate.encode(), fieldNumber: 23)
         }
         if let remoteStart {
             encoder.writeMessage(remoteStart.encode(), fieldNumber: 40)
@@ -1254,8 +1377,9 @@ public struct RemoteMessage: ProtoMessage {
         var remotePingResponse: RemotePingResponse?
         var remoteKeyInject: RemoteKeyInject?
         var remoteImeKeyInject: RemoteImeKeyInject?
-        var remoteImeBatchEdit: RemoteImeBatchEdit?
-        var remoteImeShowRequest: RemoteImeShowRequest?
+        var remoteImeShowWindow: RemoteImeShowWindow?
+        var remoteImeTextFieldUpdate: RemoteImeTextFieldUpdate?
+        var remoteImeSelectionUpdate: RemoteImeSelection?
         var remoteStart: RemoteStart?
         var remoteSetVolumeLevel: RemoteSetVolumeLevel?
         var remoteAdjustVolumeLevel: RemoteAdjustVolumeLevel?
@@ -1278,9 +1402,11 @@ public struct RemoteMessage: ProtoMessage {
             case (20, .lengthDelimited):
                 remoteImeKeyInject = try RemoteImeKeyInject(decoding: try decoder.readBytes())
             case (21, .lengthDelimited):
-                remoteImeBatchEdit = try RemoteImeBatchEdit(decoding: try decoder.readBytes())
+                remoteImeShowWindow = try RemoteImeShowWindow(decoding: try decoder.readBytes())
             case (22, .lengthDelimited):
-                remoteImeShowRequest = try RemoteImeShowRequest(decoding: try decoder.readBytes())
+                remoteImeTextFieldUpdate = try RemoteImeTextFieldUpdate(decoding: try decoder.readBytes())
+            case (23, .lengthDelimited):
+                remoteImeSelectionUpdate = try RemoteImeSelection(decoding: try decoder.readBytes())
             case (40, .lengthDelimited):
                 remoteStart = try RemoteStart(decoding: try decoder.readBytes())
             case (50, .lengthDelimited):
@@ -1301,8 +1427,10 @@ public struct RemoteMessage: ProtoMessage {
         self.remotePingResponse = remotePingResponse
         self.remoteKeyInject = remoteKeyInject
         self.remoteImeKeyInject = remoteImeKeyInject
-        self.remoteImeBatchEdit = remoteImeBatchEdit
-        self.remoteImeShowRequest = remoteImeShowRequest
+        self.remoteImeBatchEdit = nil
+        self.remoteImeShowWindow = remoteImeShowWindow
+        self.remoteImeTextFieldUpdate = remoteImeTextFieldUpdate
+        self.remoteImeSelectionUpdate = remoteImeSelectionUpdate
         self.remoteStart = remoteStart
         self.remoteSetVolumeLevel = remoteSetVolumeLevel
         self.remoteAdjustVolumeLevel = remoteAdjustVolumeLevel

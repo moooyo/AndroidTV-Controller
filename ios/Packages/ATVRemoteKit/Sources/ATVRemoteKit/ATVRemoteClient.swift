@@ -171,7 +171,6 @@ public final class ATVRemoteClient {
     /// Commits UTF-8 text into the currently focused Android TV text field via `RemoteImeBatchEdit`.
     public func sendText(_ text: String) async throws {
         let edit = RemoteEditInfo(
-            insert: 1,
             textFieldStatus: RemoteImeObject(start: 0, end: 0, value: text)
         )
         let batch = RemoteImeBatchEdit(
@@ -184,18 +183,21 @@ public final class ATVRemoteClient {
 
     /// Replaces the entire text inside the currently focused Android TV text field with `newText`.
     public func replaceText(_ newText: String) async throws {
+        let batch = makeReplaceTextBatch(newText)
+        try await sendMessage(RemoteMessage(remoteImeBatchEdit: batch))
+        imeText = newText
+    }
+
+    internal func makeReplaceTextBatch(_ newText: String) -> RemoteImeBatchEdit {
         let existingLen = Int32(imeText.utf16.count)
         let edit = RemoteEditInfo(
-            insert: 1,
             textFieldStatus: RemoteImeObject(start: 0, end: existingLen, value: newText)
         )
-        let batch = RemoteImeBatchEdit(
+        return RemoteImeBatchEdit(
             imeCounter: Int32(imeCounter),
             fieldCounter: Int32(fieldCounter),
             editInfo: [edit]
         )
-        try await sendMessage(RemoteMessage(remoteImeBatchEdit: batch))
-        imeText = newText
     }
 
     public func sendAppLink(_ appLink: String) async throws {
@@ -342,6 +344,10 @@ public final class ATVRemoteClient {
             onVolumeConfirmation?(newLevel, newMax, volume.volumeMuted)
         }
 
+        applyIncomingImeMessage(message)
+    }
+
+    internal func applyIncomingImeMessage(_ message: RemoteMessage) {
         if let ime = message.remoteImeKeyInject {
             if let appInfo = ime.appInfo {
                 let newCounter = Int(appInfo.counter)
@@ -357,20 +363,26 @@ public final class ATVRemoteClient {
                 let newFieldCounter = Int(tf.counterField)
                 if fieldCounter != newFieldCounter { fieldCounter = newFieldCounter }
                 if imeText != tf.value { imeText = tf.value }
+            } else {
+                if fieldCounter != 0 { fieldCounter = 0 }
+                if !imeText.isEmpty { imeText = "" }
             }
         }
 
-        if let imeShow = message.remoteImeShowRequest {
-            if let tf = imeShow.remoteTextFieldStatus {
-                let newFieldCounter = Int(tf.counterField)
-                if fieldCounter != newFieldCounter { fieldCounter = newFieldCounter }
-                if imeText != tf.value { imeText = tf.value }
+        if let imeShow = message.remoteImeShowWindow {
+            if imeShow.shown {
                 if !imeActive { imeActive = true }
                 imeShowGeneration &+= 1
             } else {
                 if imeActive { imeActive = false }
-                if !imeText.isEmpty { imeText = "" }
             }
+        }
+
+        if let update = message.remoteImeTextFieldUpdate,
+           let tf = update.textFieldStatus {
+            let newFieldCounter = Int(tf.counterField)
+            if fieldCounter != newFieldCounter { fieldCounter = newFieldCounter }
+            if imeText != tf.value { imeText = tf.value }
         }
     }
 

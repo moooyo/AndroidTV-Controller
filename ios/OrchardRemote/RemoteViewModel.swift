@@ -661,6 +661,8 @@ final class RemoteViewModel {
     private var lastSyncedTVText: String = ""
     private var lastLocalEditAt: Date = .distantPast
     private var isApplyingRemoteTextSync: Bool = false
+    private var isKeyboardComposing: Bool = false
+    private var textSyncGeneration: UInt64 = 0
 
     private func currentTVInputText() -> String {
         if let companionText = nowPlaying.imeText, !companionText.isEmpty {
@@ -679,38 +681,51 @@ final class RemoteViewModel {
         isApplyingRemoteTextSync = false
     }
 
+    func handleLocalKeyboardComposingChanged(_ composing: Bool) {
+        isKeyboardComposing = composing
+        if composing {
+            lastLocalEditAt = Date()
+        }
+    }
+
     func handleLocalKeyboardEdit(_ newValue: String, immediate: Bool) {
         guard !isApplyingRemoteTextSync else { return }
         guard newValue != lastSyncedTVText else { return }
 
         lastLocalEditAt = Date()
+        textSyncGeneration &+= 1
+        let generation = textSyncGeneration
         liveTextSyncTask?.cancel()
         liveTextSyncTask = Task { @MainActor [weak self] in
             if !immediate {
                 try? await Task.sleep(nanoseconds: 140_000_000)
             }
-            guard !Task.isCancelled, let self else { return }
-            await self.pushTextReplacementToTV(newValue, submitEnter: false)
+            guard !Task.isCancelled, let self, self.textSyncGeneration == generation else { return }
+            await self.pushTextReplacementToTV(newValue, submitEnter: false, generation: generation)
         }
     }
 
     func sendTextToTV(_ text: String) {
+        isKeyboardComposing = false
         liveTextSyncTask?.cancel()
         liveTextSyncTask = nil
         lastLocalEditAt = Date()
+        textSyncGeneration &+= 1
+        let generation = textSyncGeneration
         Task {
-            await pushTextReplacementToTV(text, submitEnter: true)
+            await pushTextReplacementToTV(text, submitEnter: true, generation: generation)
             try? await Task.sleep(nanoseconds: 80_000_000)
             try? await remoteClient.sendKey(.enter, direction: .short)
         }
     }
 
-    private func pushTextReplacementToTV(_ text: String, submitEnter: Bool) async {
+    private func pushTextReplacementToTV(_ text: String, submitEnter: Bool, generation: UInt64) async {
         lastSyncedTVText = text
         var handledByCompanion = false
         if let companion = companionClient, companion.token != nil {
             handledByCompanion = (try? await companion.sendText(text, replace: true, submitEnter: submitEnter).handled) ?? false
         }
+        guard textSyncGeneration == generation else { return }
         if !handledByCompanion {
             try? await remoteClient.replaceText(text)
         }
@@ -1223,6 +1238,8 @@ final class RemoteViewModel {
         let shouldCloseTV = closeTVInput && isTVExpectingKeyboard
         dismissedKeyboardForActiveFocus = true
         keyboardOpenedByTVFocus = false
+        isKeyboardComposing = false
+        textSyncGeneration &+= 1
         suppressKeyboardAutoOpenUntil = Date().addingTimeInterval(1.2)
         scheduleCooldownExpiryCheck()
         liveTextSyncTask?.cancel()
@@ -1315,6 +1332,7 @@ final class RemoteViewModel {
                         isKeyboardPresented = true
                     }
                 } else if isKeyboardPresented,
+                          !isKeyboardComposing,
                           now.timeIntervalSince(lastLocalEditAt) > 0.75,
                           remoteText != lastSyncedTVText {
                     // Mirror external TV-side edits (e.g. voice or remote delete) without fighting active typing
