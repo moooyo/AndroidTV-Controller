@@ -103,6 +103,41 @@ struct DevicePairingSheetView: View {
                         Label("Lock Screen Controls", systemImage: "platter.filled.bottom.and.arrow.down.iphone")
                     }
                     .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Clipboard Link Casting", systemImage: "airplayvideo")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+
+                        Picker("Clipboard Link Casting", selection: $viewModel.clipboardCastMode) {
+                            Text("Auto Cast").tag(ClipboardCastMode.autoCast)
+                            Text("Smart Banner").tag(ClipboardCastMode.smartBanner)
+                            Text("Off").tag(ClipboardCastMode.off)
+                        }
+                        .pickerStyle(.segmented)
+
+                        Text(clipboardCastDescription)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if viewModel.clipboardCastMode != .off {
+                            Button {
+                                HapticsEngine.shared.navigationTick(intensity: 0.4)
+                                viewModel.openAppSettings()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("Allow Paste in iOS Settings")
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.blue)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
                 }
 
                 // Active paired device status
@@ -300,6 +335,17 @@ struct DevicePairingSheetView: View {
         .preferredColorScheme(.dark)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private var clipboardCastDescription: LocalizedStringKey {
+        switch viewModel.clipboardCastMode {
+        case .autoCast:
+            "Automatically opens copied YouTube, Bilibili, and live stream links on TV when returning to the app"
+        case .smartBanner:
+            "Shows a floating pill only for recognized YouTube, Bilibili, and live stream links"
+        case .off:
+            "Manual casting remains available in the App Launcher menu"
+        }
     }
 
     @ViewBuilder

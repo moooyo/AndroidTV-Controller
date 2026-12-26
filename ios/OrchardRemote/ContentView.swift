@@ -60,19 +60,19 @@ struct ContentView: View {
                         mainControlSurface
 
                         HStack(alignment: .top) {
-                            // Zero-nag floating Cast Link pill when clipboard contains a probable URL
-                            if viewModel.statusToastMessage == nil
-                                && viewModel.hasCastableClipboardURL
-                                && viewModel.pairedProfile?.isRemotePaired == true {
+                            // Targeted floating Cast pill in Smart Banner mode (only for recognized TV media links)
+                            if viewModel.statusToastMessage == nil,
+                               let pendingLink = viewModel.pendingClipboardLink,
+                               viewModel.pairedProfile?.isRemotePaired == true {
                                 HStack(spacing: 0) {
                                     Button {
                                         HapticsEngine.shared.buttonClick()
-                                        viewModel.castClipboardLink()
+                                        viewModel.castPendingClipboardLink()
                                     } label: {
                                         HStack(spacing: 6) {
-                                            Image(systemName: "airplayvideo")
+                                            Image(systemName: viewModel.clipboardBannerIcon(for: pendingLink))
                                                 .font(.system(size: 13, weight: .semibold))
-                                            Text("Cast Link")
+                                            Text(viewModel.clipboardBannerTitle(for: pendingLink))
                                                 .font(.system(size: 13, weight: .semibold))
                                                 .lineLimit(1)
                                         }
@@ -212,6 +212,7 @@ struct ContentView: View {
             isPresented: $viewModel.isDeviceSheetPresented,
             onDismiss: {
                 viewModel.consumePendingKeyboardOpenIfNeeded()
+                viewModel.refreshClipboardCastHint()
             }
         ) {
             DevicePairingSheetView(viewModel: viewModel)
