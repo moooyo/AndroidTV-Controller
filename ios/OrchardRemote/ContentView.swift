@@ -132,7 +132,7 @@ struct ContentView: View {
 
                         if let toast = viewModel.statusToastMessage {
                             HStack(spacing: 6) {
-                                Image(systemName: "airplayvideo")
+                                Image(systemName: viewModel.statusToastIcon)
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.85))
                                 Text(toast)
@@ -444,6 +444,8 @@ private struct SideVolumeHUDHost: View {
                             maxLevel: viewModel.volumeMax,
                             isMuted: viewModel.hudIsMuted,
                             stage: viewModel.volumeHUDStage,
+                            isBluetoothAudio: viewModel.isBluetoothAudioActive,
+                            audioDeviceName: viewModel.activeAudioDeviceName,
                             onDragChanged: viewModel.handleVolumeHUDDragChanged,
                             onDragEnded: viewModel.handleVolumeHUDDragEnded,
                             onBoundaryHit: viewModel.handleVolumeHUDBoundaryHit

@@ -1,6 +1,26 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ disconnected · TV audio" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已断开 · 已切回电视扬声器"
+          }
+        }
+      }
+    },
+    "%@ disconnected · TV muted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已断开 · 电视已自动静音"
+          }
+        }
+      }
+    },
     "%llds" : {
       "localizations" : {
         "zh-Hans" : {
@@ -34,6 +54,16 @@
         }
       }
     },
+    "Active" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前输出"
+          }
+        }
+      }
+    },
     "Adjust TV Volume" : {
       "localizations" : {
         "zh-Hans" : {
@@ -50,6 +80,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "前往 iOS 设置开启「允许粘贴」"
+          }
+        }
+      }
+    },
+    "Audio Output" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音频输出"
           }
         }
       }
@@ -74,6 +114,16 @@
         }
       }
     },
+    "Automatically mutes TV speakers when Bluetooth headphones disconnect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙耳机断开时自动静音电视，防止夜间突然外放"
+          }
+        }
+      }
+    },
     "Automatically opens copied YouTube, Bilibili, and live stream links on TV when returning to the app" : {
       "localizations" : {
         "zh-Hans" : {
@@ -94,12 +144,52 @@
         }
       }
     },
+    "Battery %lld%%" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电量 %lld%%"
+          }
+        }
+      }
+    },
     "Bilibili Live" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "哔哩哔哩直播"
+          }
+        }
+      }
+    },
+    "Bluetooth A2DP" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙音频 (A2DP)"
+          }
+        }
+      }
+    },
+    "Bluetooth Audio" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙音频"
+          }
+        }
+      }
+    },
+    "Bluetooth Volume" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙耳机音量"
           }
         }
       }
@@ -264,6 +354,16 @@
         }
       }
     },
+    "Connect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接"
+          }
+        }
+      }
+    },
     "Connect by IP Address" : {
       "localizations" : {
         "zh-Hans" : {
@@ -304,6 +404,16 @@
         }
       }
     },
+    "Default TV Output" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认电视输出"
+          }
+        }
+      }
+    },
     "Delete on TV" : {
       "localizations" : {
         "zh-Hans" : {
@@ -340,6 +450,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "方向键"
+          }
+        }
+      }
+    },
+    "Disconnect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "断开"
           }
         }
       }
@@ -404,6 +524,16 @@
         }
       }
     },
+    "Failed to control TV audio output" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制电视音频输出失败"
+          }
+        }
+      }
+    },
     "Failed to send link to TV" : {
       "localizations" : {
         "zh-Hans" : {
@@ -430,6 +560,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快进 10 秒"
+          }
+        }
+      }
+    },
+    "Grant BLUETOOTH_CONNECT to Tx5Companion on TV to list paired headphones" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在盒子上授予 Tx5Companion 蓝牙权限以读取已配对耳机"
           }
         }
       }
@@ -604,6 +744,16 @@
         }
       }
     },
+    "Mute TV on Disconnect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "耳机断开自动静音电视"
+          }
+        }
+      }
+    },
     "Navigation" : {
       "localizations" : {
         "zh-Hans" : {
@@ -664,6 +814,16 @@
         }
       }
     },
+    "No paired Bluetooth headphones or speakers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无已配对的蓝牙耳机或音箱"
+          }
+        }
+      }
+    },
     "Now Playing" : {
       "localizations" : {
         "zh-Hans" : {
@@ -714,6 +874,16 @@
         }
       }
     },
+    "Open TV Output Switcher" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "呼出电视音频输出弹窗"
+          }
+        }
+      }
+    },
     "Open Tx5Companion on TV to pair instantly" : {
       "localizations" : {
         "zh-Hans" : {
@@ -754,6 +924,16 @@
         }
       }
     },
+    "Pair New Bluetooth Device" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对新蓝牙耳机"
+          }
+        }
+      }
+    },
     "Pair Now" : {
       "localizations" : {
         "zh-Hans" : {
@@ -770,6 +950,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请先配对电视遥控"
+          }
+        }
+      }
+    },
+    "Paired" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配对"
           }
         }
       }
@@ -1124,6 +1314,16 @@
         }
       }
     },
+    "Switch to TV Speakers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切回电视扬声器"
+          }
+        }
+      }
+    },
     "Syncing TV apps…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1140,6 +1340,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "电视 (CEC)"
+          }
+        }
+      }
+    },
+    "TV Bluetooth Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视蓝牙设置"
           }
         }
       }
@@ -1170,6 +1380,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "电视遥控器"
+          }
+        }
+      }
+    },
+    "TV Speakers (HDMI)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视扬声器 (HDMI)"
           }
         }
       }

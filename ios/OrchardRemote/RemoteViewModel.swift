@@ -71,10 +71,13 @@ final class RemoteViewModel {
     // Smart clipboard TV media recognition & auto-cast (Remote v2 AppLinkFeature)
     var pendingClipboardLink: ExtractedTVAppLink? = nil
     var statusToastMessage: String? = nil
+    var statusToastIcon: String = "airplayvideo"
+    var isAudioOutputActionInFlight: Bool = false
     @ObservationIgnored private var consumedClipboardChangeCount: Int = -1
     @ObservationIgnored private var clipboardCheckTask: Task<Void, Never>?
     @ObservationIgnored private var statusToastTask: Task<Void, Never>?
     @ObservationIgnored private var pasteboardObserver: NSObjectProtocol?
+    @ObservationIgnored private var lastObservedAudioDisconnectMs: Int64 = 0
 
     // Floating Apple-style side volume HUD & ACK-driven single-flight volume sync
     var showVolumeHUD: Bool = false
@@ -163,6 +166,18 @@ final class RemoteViewModel {
         if let debugNowPlayingOverride { return debugNowPlayingOverride }
         #endif
         return companionClient?.nowPlaying ?? .idle
+    }
+
+    var audioOutput: AudioOutputState {
+        companionClient?.audioOutput ?? .hdmiDefault
+    }
+
+    var isBluetoothAudioActive: Bool {
+        audioOutput.activeRoute == .bluetooth
+    }
+
+    var activeAudioDeviceName: String? {
+        audioOutput.activeDeviceName
     }
 
     var tvApps: [TVAppItem] {
@@ -572,6 +587,7 @@ final class RemoteViewModel {
             isLoadingApps = false
         }
         _ = try? await companion.fetchState()
+        _ = try? await companion.fetchAudioOutput()
         await syncPowerStandbyMode(force: force)
         if let fetchedApps = try? await companion.fetchApps() {
             lastAppsRefreshAt = Date()
@@ -961,16 +977,85 @@ final class RemoteViewModel {
         return String(localized: "Sent to \(target)")
     }
 
-    private func showStatusToast(_ message: String) {
+    private func showStatusToast(_ message: String, icon: String = "airplayvideo") {
         statusToastTask?.cancel()
+        statusToastIcon = icon
         withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
             statusToastMessage = message
         }
         statusToastTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
             guard !Task.isCancelled, let self else { return }
             withAnimation(.easeOut(duration: 0.22)) {
                 self.statusToastMessage = nil
+            }
+        }
+    }
+
+    // MARK: - Bluetooth Audio Output Control
+
+    func refreshAudioOutput() {
+        guard let companion = companionClient, companion.token != nil else { return }
+        Task { _ = try? await companion.fetchAudioOutput() }
+    }
+
+    func openTVAudioOutputDialog() {
+        runAudioOutputAction(.openOutputDialog)
+    }
+
+    func openTVBluetoothPairing() {
+        runAudioOutputAction(.openPairing)
+    }
+
+    func openTVBluetoothSettings() {
+        runAudioOutputAction(.openSettings)
+    }
+
+    func switchAudioOutputToTV() {
+        runAudioOutputAction(.switchHdmi)
+    }
+
+    func connectBluetoothDevice(_ device: BluetoothAudioDevice) {
+        runAudioOutputAction(.connect, address: device.address, deviceName: device.name)
+    }
+
+    func disconnectBluetoothDevice(_ device: BluetoothAudioDevice) {
+        runAudioOutputAction(.disconnect, address: device.address, deviceName: device.name)
+    }
+
+    func setMuteOnBluetoothDisconnect(_ enabled: Bool) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        Task {
+            _ = try? await companion.performAudioOutputAction(.setNightGuard, muteOnDisconnect: enabled)
+        }
+    }
+
+    private func runAudioOutputAction(
+        _ action: CompanionAudioOutputAction,
+        address: String? = nil,
+        deviceName: String? = nil
+    ) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        guard !isAudioOutputActionInFlight else { return }
+        isAudioOutputActionInFlight = true
+        HapticsEngine.shared.buttonClick()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isAudioOutputActionInFlight = false }
+            do {
+                let resp = try await companion.performAudioOutputAction(
+                    action,
+                    address: address,
+                    deviceName: deviceName
+                )
+                if resp.handled {
+                    HapticsEngine.shared.success()
+                } else {
+                    HapticsEngine.shared.navigationTick()
+                }
+            } catch {
+                HapticsEngine.shared.error()
+                self.showStatusToast(String(localized: "Failed to control TV audio output"), icon: "headphones")
             }
         }
     }
@@ -1547,9 +1632,34 @@ final class RemoteViewModel {
         _ = pairedProfile
         _ = companionClient?.connectionState
         let np = nowPlaying
+        let audio = audioOutput
         _ = remoteClient.imeActive
         let currentImeGen = remoteClient.imeShowGeneration
         _ = remoteClient.imeText
+
+        if audio.lastDisconnectTimestampMs > 0 {
+            if lastObservedAudioDisconnectMs == 0 {
+                // Establish baseline on initial connect so historical disconnects don't toast.
+                lastObservedAudioDisconnectMs = audio.lastDisconnectTimestampMs
+            } else if audio.lastDisconnectTimestampMs != lastObservedAudioDisconnectMs {
+                lastObservedAudioDisconnectMs = audio.lastDisconnectTimestampMs
+                let ageMs = Int64(Date().timeIntervalSince1970 * 1000) - audio.lastDisconnectTimestampMs
+                if isAppActive && ageMs >= -5_000 && ageMs < 15_000 {
+                    let deviceName = audio.lastDisconnectDeviceName ?? String(localized: "Bluetooth Audio")
+                    if audio.lastDisconnectAutoMuted {
+                        showStatusToast(
+                            String(localized: "\(deviceName) disconnected · TV muted"),
+                            icon: "speaker.slash.fill"
+                        )
+                    } else {
+                        showStatusToast(
+                            String(localized: "\(deviceName) disconnected · TV audio"),
+                            icon: "tv"
+                        )
+                    }
+                }
+            }
+        }
 
         if isAppActive {
             let now = Date()

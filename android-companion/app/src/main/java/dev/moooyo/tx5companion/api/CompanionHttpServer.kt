@@ -5,6 +5,7 @@ import dev.moooyo.tx5companion.accessibility.Tx5AccessibilityService
 import dev.moooyo.tx5companion.apps.AppDockManager
 import dev.moooyo.tx5companion.auth.PairingManager
 import dev.moooyo.tx5companion.media.MediaStateMonitor
+import dev.moooyo.tx5companion.system.BluetoothAudioManager
 import dev.moooyo.tx5companion.system.CecPowerManager
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -42,6 +43,7 @@ class CompanionHttpServer(
     private val mediaStateMonitor: MediaStateMonitor,
     private val appDockManager: AppDockManager,
     private val cecPowerManager: CecPowerManager,
+    private val bluetoothAudioManager: BluetoothAudioManager,
     private val healthProvider: () -> HealthResponse
 ) {
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
@@ -294,6 +296,30 @@ class CompanionHttpServer(
                     call.respond(status)
                 }
 
+                get("/api/system/audio-output") {
+                    if (!call.requireBearerAuth(pairingManager, allowQueryParam = false)) return@get
+                    val snapshot = withContext(Dispatchers.IO) { bluetoothAudioManager.currentStateSnapshot() }
+                    call.respond(snapshot)
+                }
+
+                post("/api/system/audio-output") {
+                    if (!call.requireBearerAuth(pairingManager, allowQueryParam = false)) return@post
+                    val req = runCatching {
+                        CompanionJson.decodeFromString<AudioOutputActionRequest>(call.receiveText())
+                    }.getOrNull()
+                    if (req == null || req.action.isBlank()) {
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_request"))
+                        return@post
+                    }
+                    val resp = bluetoothAudioManager.handleAction(
+                        action = req.action,
+                        address = req.address,
+                        deviceName = req.deviceName,
+                        muteOnDisconnectFlag = req.muteOnDisconnect
+                    )
+                    call.respond(resp)
+                }
+
                 // Authenticated WebSocket endpoint
                 webSocket("/ws") {
                     val token = call.extractBearerToken(allowQueryParam = true)
@@ -302,10 +328,14 @@ class CompanionHttpServer(
                         return@webSocket
                     }
 
-                    // Send initial snapshot immediately upon connection
+                    // Send initial snapshots immediately upon connection
                     val initialSnapshot = withContext(Dispatchers.IO) { mediaStateMonitor.currentStateSnapshot() }
                     val initialEvent = WsNowPlayingEvent(payload = initialSnapshot)
                     send(Frame.Text(CompanionJson.encodeToString(WsNowPlayingEvent.serializer(), initialEvent)))
+
+                    val initialAudio = withContext(Dispatchers.IO) { bluetoothAudioManager.currentStateSnapshot() }
+                    val initialAudioEvent = WsAudioOutputEvent(audioOutput = initialAudio)
+                    send(Frame.Text(CompanionJson.encodeToString(WsAudioOutputEvent.serializer(), initialAudioEvent)))
 
                     val pushJob = launch {
                         mediaStateMonitor.stateFlow
@@ -313,6 +343,16 @@ class CompanionHttpServer(
                             .collect { state ->
                                 val event = WsNowPlayingEvent(payload = state)
                                 val text = CompanionJson.encodeToString(WsNowPlayingEvent.serializer(), event)
+                                send(Frame.Text(text))
+                            }
+                    }
+
+                    val audioPushJob = launch {
+                        bluetoothAudioManager.stateFlow
+                            .drop(1)
+                            .collect { audioState ->
+                                val event = WsAudioOutputEvent(audioOutput = audioState)
+                                val text = CompanionJson.encodeToString(WsAudioOutputEvent.serializer(), event)
                                 send(Frame.Text(text))
                             }
                     }
@@ -329,6 +369,7 @@ class CompanionHttpServer(
                         Log.d(TAG, "WebSocket session closed: ${e.message}")
                     } finally {
                         pushJob.cancel()
+                        audioPushJob.cancel()
                     }
                 }
             }

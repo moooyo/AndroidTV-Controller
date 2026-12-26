@@ -202,6 +202,58 @@ data class PowerModeStatusResponse(
 )
 
 @Serializable
+data class BluetoothAudioDeviceInfo(
+    val address: String,
+    val name: String,
+    val connected: Boolean = false,
+    val active: Boolean = false,
+    val batteryLevel: Int? = null
+)
+
+@Serializable
+data class AudioOutputState(
+    val activeRoute: String = ROUTE_HDMI,
+    val activeDeviceAddress: String? = null,
+    val activeDeviceName: String? = null,
+    val activeDeviceBattery: Int? = null,
+    val bluetoothEnabled: Boolean = false,
+    val permissionGranted: Boolean = false,
+    val accessibilityEnabled: Boolean = false,
+    val muteOnDisconnect: Boolean = true,
+    val devices: List<BluetoothAudioDeviceInfo> = emptyList(),
+    val lastDisconnectDeviceName: String? = null,
+    val lastDisconnectAutoMuted: Boolean = false,
+    val lastDisconnectTimestampMs: Long = 0L
+) {
+    companion object {
+        const val ROUTE_HDMI = "hdmi"
+        const val ROUTE_BLUETOOTH = "bluetooth"
+    }
+}
+
+@Serializable
+data class AudioOutputActionRequest(
+    val action: String,
+    val address: String? = null,
+    val deviceName: String? = null,
+    val muteOnDisconnect: Boolean? = null
+)
+
+@Serializable
+data class AudioOutputActionResponse(
+    val ok: Boolean = true,
+    val handled: Boolean = true,
+    val message: String? = null,
+    val state: AudioOutputState
+)
+
+@Serializable
+data class WsAudioOutputEvent(
+    val type: String = "audio_output",
+    val audioOutput: AudioOutputState
+)
+
+@Serializable
 data class WsClientCommand(
     val type: String,
     val positionMs: Long? = null,

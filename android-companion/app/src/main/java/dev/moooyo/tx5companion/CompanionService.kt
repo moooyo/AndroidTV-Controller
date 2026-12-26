@@ -26,6 +26,7 @@ class CompanionService : Service() {
 
         val app = application as CompanionApp
         app.mediaStateMonitor.start()
+        app.bluetoothAudioManager.start()
 
         httpServer = CompanionHttpServer(
             port = CompanionApp.SERVER_PORT,
@@ -33,6 +34,7 @@ class CompanionService : Service() {
             mediaStateMonitor = app.mediaStateMonitor,
             appDockManager = app.appDockManager,
             cecPowerManager = app.cecPowerManager,
+            bluetoothAudioManager = app.bluetoothAudioManager,
             healthProvider = { app.buildHealthResponse() }
         ).also { it.start() }
 
@@ -56,6 +58,7 @@ class CompanionService : Service() {
         httpServer?.stop()
         httpServer = null
 
+        app.bluetoothAudioManager.stop()
         app.mediaStateMonitor.stop()
         Log.i(TAG, "CompanionService stopped")
         super.onDestroy()

@@ -118,6 +118,45 @@ struct CompanionModelTests {
         #expect(liveState.tier == .session)
         #expect(liveState.isLive == true)
 
+        // Audio output WebSocket envelope
+        let audioJSON = """
+        {
+          "type": "audio_output",
+          "audioOutput": {
+            "activeRoute": "bluetooth",
+            "activeDeviceAddress": "AA:BB:CC:DD:EE:FF",
+            "activeDeviceName": "AirPods Pro",
+            "activeDeviceBattery": 85,
+            "bluetoothEnabled": true,
+            "permissionGranted": true,
+            "accessibilityEnabled": true,
+            "muteOnDisconnect": true,
+            "devices": [
+              {
+                "address": "AA:BB:CC:DD:EE:FF",
+                "name": "AirPods Pro",
+                "connected": true,
+                "active": true,
+                "batteryLevel": 85
+              }
+            ],
+            "lastDisconnectDeviceName": "AirPods Pro",
+            "lastDisconnectAutoMuted": true,
+            "lastDisconnectTimestampMs": 1734681239999
+          }
+        }
+        """
+        let audioEnvelope = try JSONDecoder().decode(CompanionServerEnvelope.self, from: Data(audioJSON.utf8))
+        guard case .audioOutput(let audioState) = audioEnvelope.event else {
+            Issue.record("Expected audioOutput event")
+            return
+        }
+        #expect(audioState.activeRoute == .bluetooth)
+        #expect(audioState.activeDeviceName == "AirPods Pro")
+        #expect(audioState.activeDeviceBattery == 85)
+        #expect(audioState.devices.count == 1)
+        #expect(audioState.lastDisconnectAutoMuted == true)
+
         // PureLive audio fallback payload
         let pureLiveJSON = #"{"tier":"audio_fallback","packageName":"com.mystyle.purelive.tv","appName":"PureLive","title":"LPL Live Room","isPlaying":true,"isLive":true,"canSeek":false}"#
         let pureLiveState = try JSONDecoder().decode(NowPlayingState.self, from: Data(pureLiveJSON.utf8))
