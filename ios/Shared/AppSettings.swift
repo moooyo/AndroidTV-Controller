@@ -40,6 +40,15 @@ public enum PowerStandbyMode: String, Codable, CaseIterable, Sendable {
     case boxOnly = "box_only"
 }
 
+public enum ClipboardCastMode: String, Codable, CaseIterable, Sendable {
+    /// Automatically read and cast recognized TV media links on foreground (deduplicated per link).
+    case autoCast = "auto_cast"
+    /// Recognize TV media links and show a targeted floating pill ("Cast to BV / YouTube / PureLive").
+    case smartBanner = "smart_banner"
+    /// Disable automatic clipboard scanning; manual casting remains available in App Launcher.
+    case off = "off"
+}
+
 /// Thread-safe reader for the paired TV profile stored in the shared App Group container.
 /// Used by widget extensions and App Intents without requiring main-actor isolation.
 public enum SharedProfileReader {
@@ -68,6 +77,8 @@ public final class AppSettingsStore {
         static let hardwareVolumeEnabled = "hardware_volume_enabled_v1"
         static let hapticsEnabled = "haptics_enabled_v1"
         static let liveActivityEnabled = "live_activity_enabled_v1"
+        static let clipboardCastMode = "clipboard_cast_mode_v1"
+        static let lastAutoCastLink = "last_auto_cast_link_v1"
     }
 
     private let defaults: UserDefaults
@@ -143,6 +154,30 @@ public final class AppSettingsStore {
         }
         set {
             defaults.set(newValue, forKey: Keys.liveActivityEnabled)
+        }
+    }
+
+    public var clipboardCastMode: ClipboardCastMode {
+        get {
+            guard let raw = defaults.string(forKey: Keys.clipboardCastMode),
+                  let mode = ClipboardCastMode(rawValue: raw) else {
+                return .autoCast
+            }
+            return mode
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Keys.clipboardCastMode)
+        }
+    }
+
+    public var lastAutoCastLink: String? {
+        get { defaults.string(forKey: Keys.lastAutoCastLink) }
+        set {
+            if let newValue, !newValue.isEmpty {
+                defaults.set(newValue, forKey: Keys.lastAutoCastLink)
+            } else {
+                defaults.removeObject(forKey: Keys.lastAutoCastLink)
+            }
         }
     }
 }

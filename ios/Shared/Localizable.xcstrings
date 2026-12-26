@@ -44,6 +44,46 @@
         }
       }
     },
+    "Allow Paste in iOS Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "前往 iOS 设置开启「允许粘贴」"
+          }
+        }
+      }
+    },
+    "Auto Cast" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动投屏"
+          }
+        }
+      }
+    },
+    "Auto-cast to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动投屏到 %@"
+          }
+        }
+      }
+    },
+    "Automatically opens copied YouTube, Bilibili, and live stream links on TV when returning to the app" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切回 App 时自动识别剪贴板里的 YouTube / B 站 / 直播链接并直接投屏到电视"
+          }
+        }
+      }
+    },
     "Back" : {
       "localizations" : {
         "zh-Hans" : {
@@ -124,12 +164,62 @@
         }
       }
     },
+    "Cast to BV" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投屏到 BV"
+          }
+        }
+      }
+    },
+    "Cast to Plezy" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投屏到 Plezy"
+          }
+        }
+      }
+    },
+    "Cast to PureLive" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投屏到纯粹直播"
+          }
+        }
+      }
+    },
+    "Cast to YouTube" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投屏到 YouTube"
+          }
+        }
+      }
+    },
     "Clear text" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清除文本"
+          }
+        }
+      }
+    },
+    "Clipboard Link Casting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板链接投屏"
           }
         }
       }
@@ -464,6 +554,16 @@
         }
       }
     },
+    "Manual casting remains available in the App Launcher menu" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭自动识别，仍可在应用启动器里手动投屏剪贴板链接"
+          }
+        }
+      }
+    },
     "Media Companion" : {
       "localizations" : {
         "zh-Hans" : {
@@ -570,6 +670,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在播放"
+          }
+        }
+      }
+    },
+    "Off" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
           }
         }
       }
@@ -764,6 +874,16 @@
         }
       }
     },
+    "PureLive" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "纯粹直播"
+          }
+        }
+      }
+    },
     "QR code is missing TV pairing parameters." : {
       "localizations" : {
         "zh-Hans" : {
@@ -904,6 +1024,26 @@
         }
       }
     },
+    "Sent to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已投屏到 %@"
+          }
+        }
+      }
+    },
+    "Shows a floating pill only for recognized YouTube, Bilibili, and live stream links" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅识别到 YouTube / B 站 / 直播链接时显示对应应用的浮窗提示"
+          }
+        }
+      }
+    },
     "Side Volume Buttons" : {
       "localizations" : {
         "zh-Hans" : {
@@ -940,6 +1080,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仅休眠盒子，保持电视开启"
+          }
+        }
+      }
+    },
+    "Smart Banner" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精准提示"
           }
         }
       }

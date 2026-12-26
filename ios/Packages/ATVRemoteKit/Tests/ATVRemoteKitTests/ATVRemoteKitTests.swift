@@ -534,17 +534,38 @@ struct ATVProtocolMessageTests {
         // Bilibili share text with CJK punctuation
         let biliShare = TVAppLinkExtractor.extract(from: "【4K HDR 演示片】 https://b23.tv/AbCdEfG。")
         #expect(biliShare?.kind == .bilibili)
+        #expect(biliShare?.targetApp == .bv)
+        #expect(biliShare?.isRecognizedTVMediaLink == true)
         #expect(biliShare?.urlString == "https://b23.tv/AbCdEfG")
 
+        // Bilibili non-video article falls back to generic web (never auto-cast)
+        let biliArticle = TVAppLinkExtractor.extract(from: "https://www.bilibili.com/read/cv123456")
+        #expect(biliArticle?.kind == .web)
+        #expect(biliArticle?.isRecognizedTVMediaLink == false)
+
+        // YouTube non-video page falls back to generic web (never auto-cast)
+        let ytAbout = TVAppLinkExtractor.extract(from: "https://www.youtube.com/about/")
+        #expect(ytAbout?.kind == .web)
+        #expect(ytAbout?.isRecognizedTVMediaLink == false)
+
         // Live streaming URLs
-        #expect(TVAppLinkExtractor.extract(from: "https://live.bilibili.com/21452505")?.kind == .bilibiliLive)
+        let biliLive = TVAppLinkExtractor.extract(from: "https://live.bilibili.com/21452505")
+        #expect(biliLive?.kind == .bilibiliLive)
+        #expect(biliLive?.targetApp == .pureLive)
         #expect(TVAppLinkExtractor.extract(from: "https://www.huya.com/660000")?.kind == .huya)
         #expect(TVAppLinkExtractor.extract(from: "https://www.douyu.com/9999")?.kind == .douyu)
         #expect(TVAppLinkExtractor.extract(from: "https://live.douyin.com/123456")?.kind == .douyin)
+        #expect(TVAppLinkExtractor.extract(from: "https://live.kuaishou.com/u/streamer123")?.kind == .kuaishou)
+        #expect(TVAppLinkExtractor.extract(from: "https://cc.163.com/361433")?.kind == .cc)
 
         // Custom TV deep-link schemes
         #expect(TVAppLinkExtractor.extract(from: "plezy://media/12345")?.kind == .plezy)
         #expect(TVAppLinkExtractor.extract(from: "purelive://room/huya/660000")?.kind == .pureLive)
+
+        // Ordinary web page is extracted for manual casting but not recognized for auto-cast
+        let genericWeb = TVAppLinkExtractor.extract(from: "https://example.com/article")
+        #expect(genericWeb?.kind == .web)
+        #expect(genericWeb?.isRecognizedTVMediaLink == false)
 
         // Non-URL text returns nil
         #expect(TVAppLinkExtractor.extract(from: "just some random text without links") == nil)

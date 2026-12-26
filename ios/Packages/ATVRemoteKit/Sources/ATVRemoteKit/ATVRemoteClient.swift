@@ -168,10 +168,13 @@ public final class ATVRemoteClient {
         try await sendReliableMessage(message)
     }
 
-    private func sendReliableMessage(_ message: RemoteMessage) async throws {
+    private func sendReliableMessage(
+        _ message: RemoteMessage,
+        connectTimeoutNanoseconds: UInt64 = 700_000_000
+    ) async throws {
         if connectionState != .connected {
             reconnectNow(staleThresholdSeconds: 0)
-            guard await waitForConnected(timeoutNanoseconds: 700_000_000) else {
+            guard await waitForConnected(timeoutNanoseconds: connectTimeoutNanoseconds) else {
                 throw RemoteClientError.notConnected
             }
         }
@@ -184,7 +187,7 @@ public final class ATVRemoteClient {
                 throw RemoteClientError.notConnected
             }
             startSessionLoop(initialAttempt: 0)
-            guard await waitForConnected(timeoutNanoseconds: 700_000_000) else {
+            guard await waitForConnected(timeoutNanoseconds: connectTimeoutNanoseconds) else {
                 throw RemoteClientError.notConnected
             }
             try await sendMessage(message)
@@ -274,7 +277,7 @@ public final class ATVRemoteClient {
         let message = RemoteMessage(
             remoteAppLinkLaunchRequest: RemoteAppLinkLaunchRequest(appLink: appLink)
         )
-        try await sendReliableMessage(message)
+        try await sendReliableMessage(message, connectTimeoutNanoseconds: 2_500_000_000)
     }
 
     public func sendPowerToggle() async throws {
