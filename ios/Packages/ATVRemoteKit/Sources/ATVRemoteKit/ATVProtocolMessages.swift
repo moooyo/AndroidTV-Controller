@@ -693,85 +693,120 @@ public struct RemoteKeyInject: ProtoMessage {
 
 public struct RemoteAppInfo: ProtoMessage {
     public var counter: Int32
-    public var int2: Int32
-    public var int3: Int32
-    public var int4: String
-    public var int7: Int32
-    public var int8: Int32
+    public var inputType: Int32
+    public var imeOptions: Int32
+    public var privateImeOptions: String
+    public var actionLabel: String
+    public var actionId: Int32
+    public var initialSelStart: Int32
+    public var initialSelEnd: Int32
+    public var initialCapsMode: Int32
+    public var hintText: String
     public var label: String
     public var appPackage: String
-    public var int13: Int32
+    public var fieldId: Int32
+    public var fieldName: String
 
     public init(
         counter: Int32 = 0,
-        int2: Int32 = 0,
-        int3: Int32 = 0,
-        int4: String = "",
-        int7: Int32 = 0,
-        int8: Int32 = 0,
+        inputType: Int32 = 0,
+        imeOptions: Int32 = 0,
+        privateImeOptions: String = "",
+        actionLabel: String = "",
+        actionId: Int32 = 0,
+        initialSelStart: Int32 = 0,
+        initialSelEnd: Int32 = 0,
+        initialCapsMode: Int32 = 0,
+        hintText: String = "",
         label: String = "",
         appPackage: String = "",
-        int13: Int32 = 0
+        fieldId: Int32 = 0,
+        fieldName: String = ""
     ) {
         self.counter = counter
-        self.int2 = int2
-        self.int3 = int3
-        self.int4 = int4
-        self.int7 = int7
-        self.int8 = int8
+        self.inputType = inputType
+        self.imeOptions = imeOptions
+        self.privateImeOptions = privateImeOptions
+        self.actionLabel = actionLabel
+        self.actionId = actionId
+        self.initialSelStart = initialSelStart
+        self.initialSelEnd = initialSelEnd
+        self.initialCapsMode = initialCapsMode
+        self.hintText = hintText
         self.label = label
         self.appPackage = appPackage
-        self.int13 = int13
+        self.fieldId = fieldId
+        self.fieldName = fieldName
     }
 
     public func encode() -> Data {
         var encoder = ProtoEncoder()
         encoder.writeInt32(counter, fieldNumber: 1)
-        encoder.writeInt32(int2, fieldNumber: 2)
-        encoder.writeInt32(int3, fieldNumber: 3)
-        encoder.writeString(int4, fieldNumber: 4)
-        encoder.writeInt32(int7, fieldNumber: 7)
-        encoder.writeInt32(int8, fieldNumber: 8)
-        encoder.writeString(label, fieldNumber: 10)
+        encoder.writeInt32(inputType, fieldNumber: 2)
+        encoder.writeInt32(imeOptions, fieldNumber: 3)
+        encoder.writeString(privateImeOptions, fieldNumber: 4)
+        encoder.writeString(actionLabel, fieldNumber: 5)
+        encoder.writeInt32(actionId, fieldNumber: 6)
+        encoder.writeInt32(initialSelStart, fieldNumber: 7)
+        encoder.writeInt32(initialSelEnd, fieldNumber: 8)
+        encoder.writeInt32(initialCapsMode, fieldNumber: 9)
+        encoder.writeString(hintText, fieldNumber: 10)
+        encoder.writeString(label, fieldNumber: 11)
         encoder.writeString(appPackage, fieldNumber: 12)
-        encoder.writeInt32(int13, fieldNumber: 13)
+        encoder.writeInt32(fieldId, fieldNumber: 13)
+        encoder.writeString(fieldName, fieldNumber: 14)
         return encoder.data
     }
 
     public init(decoding data: Data) throws {
         var decoder = ProtoDecoder(data: data)
         var counter: Int32 = 0
-        var int2: Int32 = 0
-        var int3: Int32 = 0
-        var int4 = ""
-        var int7: Int32 = 0
-        var int8: Int32 = 0
+        var inputType: Int32 = 0
+        var imeOptions: Int32 = 0
+        var privateImeOptions = ""
+        var actionLabel = ""
+        var actionId: Int32 = 0
+        var initialSelStart: Int32 = 0
+        var initialSelEnd: Int32 = 0
+        var initialCapsMode: Int32 = 0
+        var hintText = ""
         var label = ""
         var appPackage = ""
-        var int13: Int32 = 0
+        var fieldId: Int32 = 0
+        var fieldName = ""
         while let (field, wire) = try decoder.readTag() {
             switch (field, wire) {
             case (1, .varint): counter = try decoder.readInt32()
-            case (2, .varint): int2 = try decoder.readInt32()
-            case (3, .varint): int3 = try decoder.readInt32()
-            case (4, .lengthDelimited): int4 = try decoder.readString()
-            case (7, .varint): int7 = try decoder.readInt32()
-            case (8, .varint): int8 = try decoder.readInt32()
-            case (10, .lengthDelimited): label = try decoder.readString()
+            case (2, .varint): inputType = try decoder.readInt32()
+            case (3, .varint): imeOptions = try decoder.readInt32()
+            case (4, .lengthDelimited): privateImeOptions = try decoder.readString()
+            case (5, .lengthDelimited): actionLabel = try decoder.readString()
+            case (6, .varint): actionId = try decoder.readInt32()
+            case (7, .varint): initialSelStart = try decoder.readInt32()
+            case (8, .varint): initialSelEnd = try decoder.readInt32()
+            case (9, .varint): initialCapsMode = try decoder.readInt32()
+            case (10, .lengthDelimited): hintText = try decoder.readString()
+            case (11, .lengthDelimited): label = try decoder.readString()
             case (12, .lengthDelimited): appPackage = try decoder.readString()
-            case (13, .varint): int13 = try decoder.readInt32()
+            case (13, .varint): fieldId = try decoder.readInt32()
+            case (14, .lengthDelimited): fieldName = try decoder.readString()
             default: try decoder.skipField(wireType: wire)
             }
         }
         self.counter = counter
-        self.int2 = int2
-        self.int3 = int3
-        self.int4 = int4
-        self.int7 = int7
-        self.int8 = int8
+        self.inputType = inputType
+        self.imeOptions = imeOptions
+        self.privateImeOptions = privateImeOptions
+        self.actionLabel = actionLabel
+        self.actionId = actionId
+        self.initialSelStart = initialSelStart
+        self.initialSelEnd = initialSelEnd
+        self.initialCapsMode = initialCapsMode
+        self.hintText = hintText
         self.label = label
         self.appPackage = appPackage
-        self.int13 = int13
+        self.fieldId = fieldId
+        self.fieldName = fieldName
     }
 }
 

@@ -573,13 +573,9 @@ final class RemoteViewModel {
         sendKey(key)
     }
 
-    /// When Companion is connected, trust its real-time TV InputMethod window visibility (`nowPlaying.imeFocused`)
-    /// so stale Remote v2 `imeActive` flags never falsely re-open the phone keyboard after closing the TV IME.
+    /// Driven directly by Remote v2 `RemoteImeShowWindow` (`onWindowShown` / `onWindowHidden`).
     var isTVExpectingKeyboard: Bool {
-        if isCompanionConnected {
-            return nowPlaying.imeFocused
-        }
-        return remoteClient.imeActive
+        remoteClient.imeActive
     }
 
     func selectTap() {
@@ -656,22 +652,15 @@ final class RemoteViewModel {
         sendKey(.del)
     }
 
-    // Live bidirectional text sync state (matching Apple TV Remote text mirror)
+    // Live bidirectional text sync state (Remote v2 IME single source of truth)
     private var liveTextSyncTask: Task<Void, Never>?
     private var lastSyncedTVText: String = ""
     private var lastLocalEditAt: Date = .distantPast
     private var isApplyingRemoteTextSync: Bool = false
     private var isKeyboardComposing: Bool = false
-    private var textSyncGeneration: UInt64 = 0
 
     private func currentTVInputText() -> String {
-        if let companionText = nowPlaying.imeText, !companionText.isEmpty {
-            return companionText
-        }
-        if !remoteClient.imeText.isEmpty {
-            return remoteClient.imeText
-        }
-        return nowPlaying.imeText ?? ""
+        remoteClient.imeText
     }
 
     private func applyRemoteTextToLocalField(_ text: String) {
@@ -693,15 +682,14 @@ final class RemoteViewModel {
         guard newValue != lastSyncedTVText else { return }
 
         lastLocalEditAt = Date()
-        textSyncGeneration &+= 1
-        let generation = textSyncGeneration
         liveTextSyncTask?.cancel()
         liveTextSyncTask = Task { @MainActor [weak self] in
             if !immediate {
                 try? await Task.sleep(nanoseconds: 140_000_000)
             }
-            guard !Task.isCancelled, let self, self.textSyncGeneration == generation else { return }
-            await self.pushTextReplacementToTV(newValue, submitEnter: false, generation: generation)
+            guard !Task.isCancelled, let self else { return }
+            self.lastSyncedTVText = newValue
+            try? await self.remoteClient.replaceText(newValue)
         }
     }
 
@@ -710,24 +698,9 @@ final class RemoteViewModel {
         liveTextSyncTask?.cancel()
         liveTextSyncTask = nil
         lastLocalEditAt = Date()
-        textSyncGeneration &+= 1
-        let generation = textSyncGeneration
-        Task {
-            await pushTextReplacementToTV(text, submitEnter: true, generation: generation)
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            try? await remoteClient.sendKey(.enter, direction: .short)
-        }
-    }
-
-    private func pushTextReplacementToTV(_ text: String, submitEnter: Bool, generation: UInt64) async {
         lastSyncedTVText = text
-        var handledByCompanion = false
-        if let companion = companionClient, companion.token != nil {
-            handledByCompanion = (try? await companion.sendText(text, replace: true, submitEnter: submitEnter).handled) ?? false
-        }
-        guard textSyncGeneration == generation else { return }
-        if !handledByCompanion {
-            try? await remoteClient.replaceText(text)
+        Task {
+            try? await remoteClient.submitText(text)
         }
     }
 
@@ -1239,7 +1212,6 @@ final class RemoteViewModel {
         dismissedKeyboardForActiveFocus = true
         keyboardOpenedByTVFocus = false
         isKeyboardComposing = false
-        textSyncGeneration &+= 1
         suppressKeyboardAutoOpenUntil = Date().addingTimeInterval(1.2)
         scheduleCooldownExpiryCheck()
         liveTextSyncTask?.cancel()

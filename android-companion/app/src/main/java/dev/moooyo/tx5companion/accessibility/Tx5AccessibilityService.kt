@@ -2,8 +2,6 @@ package dev.moooyo.tx5companion.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
-import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -24,12 +22,6 @@ object AccessibilitySignals {
     private val _currentForegroundPackage = MutableStateFlow<String?>(null)
     val currentForegroundPackage: StateFlow<String?> = _currentForegroundPackage.asStateFlow()
 
-    private val _imeFocused = MutableStateFlow(false)
-    val imeFocused: StateFlow<Boolean> = _imeFocused.asStateFlow()
-
-    private val _imeText = MutableStateFlow<String?>(null)
-    val imeText: StateFlow<String?> = _imeText.asStateFlow()
-
     private val _fallbackTitle = MutableStateFlow<String?>(null)
     val fallbackTitle: StateFlow<String?> = _fallbackTitle.asStateFlow()
 
@@ -37,24 +29,11 @@ object AccessibilitySignals {
         _currentForegroundPackage.value = packageName
     }
 
-    internal fun updateImeFocused(focused: Boolean) {
-        _imeFocused.value = focused
-        if (!focused) {
-            _imeText.value = null
-        }
-    }
-
-    internal fun updateImeText(text: String?) {
-        _imeText.value = text
-    }
-
     internal fun updateFallbackTitle(title: String?) {
         _fallbackTitle.value = title
     }
 
     internal fun resetTransient() {
-        _imeFocused.value = false
-        _imeText.value = null
         _fallbackTitle.value = null
     }
 }
@@ -77,18 +56,14 @@ class Tx5AccessibilityService : AccessibilityService() {
             }
         }
         refreshForegroundWindowIfNeeded(force = true)
-        refreshImeFocused()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
         try {
-            when (event.eventType) {
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> handleWindowStateChanged(event)
-                AccessibilityEvent.TYPE_WINDOWS_CHANGED -> handleWindowsChanged()
-                AccessibilityEvent.TYPE_VIEW_FOCUSED -> handleViewFocused(event)
-                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> handleViewTextChanged(event)
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                handleWindowStateChanged(event)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Ignored accessibility event error", e)
@@ -114,43 +89,11 @@ class Tx5AccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun injectText(text: String, submitEnter: Boolean = false, replace: Boolean = true): Boolean {
-        return try {
-            val target = findEditableTargetNode() ?: return false
-            if (!target.isFocused) {
-                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            }
-
-            val nextText = if (replace || text.isEmpty()) {
-                text
-            } else {
-                val existing = extractEditableNodeText(target)
-                existing + text
-            }
-
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, nextText)
-            }
-            val handled = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            if (handled) {
-                AccessibilitySignals.updateImeText(nextText)
-                if (submitEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                }
-            }
-            handled
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to inject text via AccessibilityService", e)
-            false
-        }
-    }
-
     private fun handleWindowStateChanged(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val className = event.className?.toString().orEmpty()
 
         // Ignore transient system overlays (volume HUD, toasts) and soft keyboard windows so foreground app stays accurate.
-        // TYPE_WINDOWS_CHANGED already tracks TYPE_INPUT_METHOD visibility without redundant Binder IPC here.
         if (isIgnoredOverlayWindow(pkg, className)) {
             return
         }
@@ -163,64 +106,10 @@ class Tx5AccessibilityService : AccessibilityService() {
             lastTitleExtractElapsedMs = 0L
         }
 
-        refreshImeFocused()
-
         if (TitleExtractor.supportsFallbackTitle(pkg)) {
             maybeExtractFallbackTitle(pkg)
             scheduleDelayedFallbackTitleExtract(pkg, delayMs = 650L, retryIfEmpty = true)
         }
-    }
-
-    private fun handleWindowsChanged() {
-        refreshImeFocused()
-    }
-
-    private fun handleViewFocused(event: AccessibilityEvent) {
-        // Fast O(1) guard: TYPE_WINDOWS_CHANGED maintains IME visibility, so everyday D-pad
-        // navigation incurs zero cross-process `windows` Binder IPC while the keyboard is closed.
-        if (!AccessibilitySignals.imeFocused.value) {
-            return
-        }
-        val source = try {
-            event.source
-        } catch (_: Exception) {
-            null
-        }
-        val text = if (source != null && isEditableNode(source)) {
-            extractEditableNodeText(source)
-        } else {
-            findEditableTargetNode()?.let { extractEditableNodeText(it) }
-        }
-        AccessibilitySignals.updateImeText(text)
-    }
-
-    private fun handleViewTextChanged(event: AccessibilityEvent) {
-        if (!AccessibilitySignals.imeFocused.value) {
-            return
-        }
-        val source = try {
-            event.source
-        } catch (_: Exception) {
-            null
-        }
-        if (source != null && isEditableNode(source)) {
-            AccessibilitySignals.updateImeFocused(true)
-            AccessibilitySignals.updateImeText(extractEditableNodeText(source))
-        } else {
-            val joined = event.text?.joinToString("")?.takeIf { it.isNotEmpty() }
-            if (joined != null) {
-                AccessibilitySignals.updateImeText(joined)
-            } else {
-                findEditableTargetNode()?.let {
-                    AccessibilitySignals.updateImeText(extractEditableNodeText(it))
-                }
-            }
-        }
-    }
-
-    private fun extractEditableNodeText(node: AccessibilityNodeInfo): String {
-        if (node.isShowingHintText) return ""
-        return node.text?.toString().orEmpty()
     }
 
     private fun scheduleDelayedFallbackTitleExtract(pkg: String, delayMs: Long, retryIfEmpty: Boolean) {
@@ -277,115 +166,6 @@ class Tx5AccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
         return null
-    }
-
-    private fun refreshImeFocused() {
-        // Strictly track whether the TV IME window is actually shown on screen (mInputShown)
-        val imeVisible = isInputMethodWindowVisible()
-        AccessibilitySignals.updateImeFocused(imeVisible)
-        if (imeVisible) {
-            val currentText = findEditableTargetNode()?.let { extractEditableNodeText(it) }
-            AccessibilitySignals.updateImeText(currentText)
-        }
-    }
-
-    private fun isInputMethodWindowVisible(): Boolean {
-        return try {
-            windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun hasEditableInputFocus(): Boolean {
-        return try {
-            val activeFocused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (activeFocused != null && isEditableNode(activeFocused)) {
-                return true
-            }
-            windows.any { window ->
-                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@any false
-                val focused = window.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                focused != null && isEditableNode(focused)
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun findEditableTargetNode(): AccessibilityNodeInfo? {
-        val activeRoot = try {
-            rootInActiveWindow
-        } catch (_: Exception) {
-            null
-        }
-
-        // 1. Direct input focus in active window
-        activeRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
-            if (isEditableNode(focused)) return focused
-        }
-
-        // 2. Direct input focus in any interactive application window (e.g. while IME window is active)
-        val appRoots = try {
-            windows
-                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-                .mapNotNull { it.root }
-        } catch (_: Exception) {
-            emptyList()
-        }
-        for (root in appRoots) {
-            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
-                if (isEditableNode(focused)) return focused
-            }
-        }
-
-        // 3. Fallback traversal for a focused editable node, then any editable node
-        val rootsToSearch = buildList {
-            if (activeRoot != null) add(activeRoot)
-            for (root in appRoots) {
-                if (root != activeRoot) add(root)
-            }
-        }
-        for (root in rootsToSearch) {
-            findEditableNodeInTree(root, requireFocused = true)?.let { return it }
-        }
-        for (root in rootsToSearch) {
-            findEditableNodeInTree(root, requireFocused = false)?.let { return it }
-        }
-        return null
-    }
-
-    private fun findEditableNodeInTree(
-        node: AccessibilityNodeInfo?,
-        requireFocused: Boolean,
-        depth: Int = 0,
-        visited: IntArray = intArrayOf(0)
-    ): AccessibilityNodeInfo? {
-        if (node == null || depth > MAX_TRAVERSAL_DEPTH || visited[0] >= MAX_NODES_VISITED) {
-            return null
-        }
-        visited[0]++
-
-        if (isEditableNode(node) && (!requireFocused || node.isFocused)) {
-            return node
-        }
-
-        val childCount = node.childCount
-        for (i in 0 until childCount) {
-            if (visited[0] >= MAX_NODES_VISITED) break
-            val child = try {
-                node.getChild(i)
-            } catch (_: Exception) {
-                null
-            }
-            val found = findEditableNodeInTree(child, requireFocused, depth + 1, visited)
-            if (found != null) return found
-        }
-        return null
-    }
-
-    private fun isEditableNode(node: AccessibilityNodeInfo): Boolean {
-        return node.isEditable || isEditTextClass(node.className)
     }
 
     private fun maybeExtractFallbackTitle(expectedPackage: String) {
@@ -500,12 +280,6 @@ class Tx5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isEditTextClass(className: CharSequence?): Boolean {
-        val name = className?.toString() ?: return false
-        return name.contains("EditText", ignoreCase = true) ||
-            name.contains("AutoCompleteTextView", ignoreCase = true)
-    }
-
     private fun isIgnoredOverlayWindow(packageName: String, className: String): Boolean {
         if (packageName == "com.android.systemui" || packageName == "android") {
             return true
@@ -532,10 +306,6 @@ class Tx5AccessibilityService : AccessibilityService() {
         private val activeInstance = AtomicReference<WeakReference<Tx5AccessibilityService>?>(null)
 
         fun activeService(): Tx5AccessibilityService? = activeInstance.get()?.get()
-
-        fun injectText(text: String, submitEnter: Boolean = false, replace: Boolean = true): Boolean {
-            return activeService()?.injectText(text, submitEnter, replace) ?: false
-        }
 
         fun readRemotePairingPin(): String? {
             return activeService()?.readRemotePairingPinInternal()

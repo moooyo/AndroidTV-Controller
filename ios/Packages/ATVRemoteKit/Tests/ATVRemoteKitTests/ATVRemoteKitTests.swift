@@ -219,9 +219,22 @@ struct ATVProtocolMessageTests {
         let imeBatchWire = RemoteMessage(remoteImeBatchEdit: batchPayload).encode()
         #expect(Array(imeBatchWire.prefix(2)) == [0xAA, 0x01])
 
+        // Verify RemoteEditInfo editorAction (field 5) wire encoding and round-trip.
+        let actionEdit = RemoteEditInfo(editorAction: RemoteImeAction(action: 3))
+        #expect(actionEdit.encode().first == 0x2A) // (5 << 3) | 2
+        #expect(try RemoteEditInfo(decoding: actionEdit.encode()) == actionEdit)
+
         let imeKey = RemoteMessage(
             remoteImeKeyInject: RemoteImeKeyInject(
-                appInfo: RemoteAppInfo(counter: 5, label: "YouTube", appPackage: "com.google.android.youtube.tv"),
+                appInfo: RemoteAppInfo(
+                    counter: 5,
+                    inputType: 1,
+                    imeOptions: 0x1000_0003,
+                    actionId: 0,
+                    hintText: "Search",
+                    label: "YouTube",
+                    appPackage: "com.google.android.youtube.tv"
+                ),
                 textFieldStatus: RemoteTextFieldStatus(counterField: 2, value: "search", start: 0, end: 6, label: "Search")
             )
         )
@@ -273,11 +286,16 @@ struct ATVProtocolMessageTests {
     func imeFieldCounterAndReplaceTextLifecycle() throws {
         let client = ATVRemoteClient()
 
-        // 1. TV opens Plezy search box: Field 20 (RemoteImeKeyInject) + Field 21 (RemoteImeShowWindow shown=true)
+        // 1. TV opens Plezy search box: Field 20 (RemoteImeKeyInject with IME_ACTION_SEARCH = 3) + Field 21 (shown=true)
         client.applyIncomingImeMessage(
             RemoteMessage(
                 remoteImeKeyInject: RemoteImeKeyInject(
-                    appInfo: RemoteAppInfo(counter: 12, label: "Plezy", appPackage: "com.edde746.plezy"),
+                    appInfo: RemoteAppInfo(
+                        counter: 12,
+                        imeOptions: 0x1000_0003, // FLAG_NO_EXTRACT_UI | IME_ACTION_SEARCH
+                        label: "Plezy",
+                        appPackage: "com.edde746.plezy"
+                    ),
                     textFieldStatus: RemoteTextFieldStatus(counterField: 241, value: "")
                 )
             )
@@ -287,6 +305,7 @@ struct ATVProtocolMessageTests {
         )
         #expect(client.imeCounter == 12)
         #expect(client.fieldCounter == 241)
+        #expect(client.resolvedEditorAction == 3)
         #expect(client.imeText == "")
         #expect(client.imeActive == true)
         #expect(client.imeShowGeneration == 1)
@@ -312,20 +331,53 @@ struct ATVProtocolMessageTests {
         #expect(client.imeActive == true)
         #expect(client.imeShowGeneration == 1) // Text echoes must not re-trigger keyboard show generation.
 
-        // 4. Subsequent replacement uses updated fieldCounter 247 and full UTF-16 length 2 (not 0!).
-        let batch2 = client.makeReplaceTextBatch("哈利波特")
-        #expect(batch2.fieldCounter == 247)
-        #expect(batch2.editInfo == [RemoteEditInfo(textFieldStatus: RemoteImeObject(start: 0, end: 2, value: "哈利波特"))])
+        // 4. Atomic submit packs replacement [0, 2] + editorAction(3) into one batch with no Enter key fallback.
+        let (submitBatch, needsEnterFallback) = client.makeSubmitTextBatch("哈利波特")
+        #expect(needsEnterFallback == false)
+        #expect(submitBatch.fieldCounter == 247)
+        #expect(
+            submitBatch.editInfo == [
+                RemoteEditInfo(textFieldStatus: RemoteImeObject(start: 0, end: 2, value: "哈利波特")),
+                RemoteEditInfo(editorAction: RemoteImeAction(action: 3))
+            ]
+        )
 
-        // 5. TV hides IME window on same field: imeActive becomes false, imeText/fieldCounter stay intact.
+        // 5. Custom EditorInfo.actionId takes precedence over imeOptions; unspecified imeOptions requests Enter fallback.
+        client.applyIncomingImeMessage(
+            RemoteMessage(
+                remoteImeKeyInject: RemoteImeKeyInject(
+                    appInfo: RemoteAppInfo(counter: 12, imeOptions: 6, actionId: 42),
+                    textFieldStatus: RemoteTextFieldStatus(counterField: 248, value: "")
+                )
+            )
+        )
+        #expect(client.resolvedEditorAction == 42)
+        let (customSubmit, customFallback) = client.makeSubmitTextBatch("test")
+        #expect(customFallback == false)
+        #expect(customSubmit.editInfo.last == RemoteEditInfo(editorAction: RemoteImeAction(action: 42)))
+
+        client.applyIncomingImeMessage(
+            RemoteMessage(
+                remoteImeKeyInject: RemoteImeKeyInject(
+                    appInfo: RemoteAppInfo(counter: 12, imeOptions: 0, actionId: 0),
+                    textFieldStatus: RemoteTextFieldStatus(counterField: 249, value: "哈哈")
+                )
+            )
+        )
+        #expect(client.resolvedEditorAction == nil)
+        let (unspecifiedSubmit, unspecifiedFallback) = client.makeSubmitTextBatch("哈哈")
+        #expect(unspecifiedFallback == true)
+        #expect(unspecifiedSubmit.editInfo.count == 1)
+
+        // 6. TV hides IME window on same field: imeActive becomes false, imeText/fieldCounter stay intact.
         client.applyIncomingImeMessage(
             RemoteMessage(remoteImeShowWindow: RemoteImeShowWindow(shown: false))
         )
         #expect(client.imeActive == false)
-        #expect(client.fieldCounter == 247)
+        #expect(client.fieldCounter == 249)
         #expect(client.imeText == "哈哈")
 
-        // 6. TV moves focus out of editable input (Field 20 with nil textFieldStatus): resets field state.
+        // 7. TV moves focus out of editable input (Field 20 with nil textFieldStatus): resets field state.
         client.applyIncomingImeMessage(
             RemoteMessage(
                 remoteImeKeyInject: RemoteImeKeyInject(
@@ -337,6 +389,7 @@ struct ATVProtocolMessageTests {
         #expect(client.imeCounter == 13)
         #expect(client.fieldCounter == 0)
         #expect(client.imeText == "")
+        #expect(client.resolvedEditorAction == nil)
     }
 }
 

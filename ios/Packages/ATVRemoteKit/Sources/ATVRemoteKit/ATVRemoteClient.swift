@@ -46,10 +46,25 @@ public final class ATVRemoteClient {
     public private(set) var currentAppLabel: String?
     public private(set) var imeCounter: Int = 0
     public private(set) var fieldCounter: Int = 0
+    public private(set) var imeOptions: Int32 = 0
+    public private(set) var imeActionId: Int32 = 0
     public private(set) var imeActive: Bool = false
     public private(set) var imeShowGeneration: Int = 0
     public private(set) var imeText: String = ""
     public private(set) var tvDeviceInfo: RemoteDeviceInfo?
+
+    /// Resolves the Android `EditorInfo` action ID for `InputConnection.performEditorAction`,
+    /// or `nil` when the TV field left `imeOptions` as unspecified/none (requiring a key fallback).
+    public var resolvedEditorAction: Int32? {
+        if imeActionId != 0 {
+            return imeActionId
+        }
+        let masked = imeOptions & 0xFF
+        if (2...6).contains(masked) {
+            return masked
+        }
+        return nil
+    }
 
     // MARK: - Configuration
 
@@ -106,6 +121,7 @@ public final class ATVRemoteClient {
         transport?.cancel()
         transport = nil
         handshakeCompleted = false
+        resetLocalImeState()
         connectionState = .disconnected
         resolveReadyWaiters(false)
     }
@@ -188,6 +204,17 @@ public final class ATVRemoteClient {
         imeText = newText
     }
 
+    /// Atomically replaces text and triggers the field's declared IME editor action (`SEARCH`, `GO`, `DONE`, etc.)
+    /// inside one `RemoteImeBatchEdit` frame, falling back to `KEYCODE_ENTER` only when the field has no IME action.
+    public func submitText(_ newText: String) async throws {
+        let (batch, needsEnterKeyFallback) = makeSubmitTextBatch(newText)
+        try await sendMessage(RemoteMessage(remoteImeBatchEdit: batch))
+        imeText = newText
+        if needsEnterKeyFallback {
+            try await sendKey(.enter, direction: .short)
+        }
+    }
+
     internal func makeReplaceTextBatch(_ newText: String) -> RemoteImeBatchEdit {
         let existingLen = Int32(imeText.utf16.count)
         let edit = RemoteEditInfo(
@@ -197,6 +224,34 @@ public final class ATVRemoteClient {
             imeCounter: Int32(imeCounter),
             fieldCounter: Int32(fieldCounter),
             editInfo: [edit]
+        )
+    }
+
+    internal func makeSubmitTextBatch(_ newText: String) -> (batch: RemoteImeBatchEdit, needsEnterKeyFallback: Bool) {
+        let existingLen = Int32(imeText.utf16.count)
+        var edits = [
+            RemoteEditInfo(
+                textFieldStatus: RemoteImeObject(start: 0, end: existingLen, value: newText)
+            )
+        ]
+        if let action = resolvedEditorAction {
+            edits.append(RemoteEditInfo(editorAction: RemoteImeAction(action: action)))
+            return (
+                RemoteImeBatchEdit(
+                    imeCounter: Int32(imeCounter),
+                    fieldCounter: Int32(fieldCounter),
+                    editInfo: edits
+                ),
+                false
+            )
+        }
+        return (
+            RemoteImeBatchEdit(
+                imeCounter: Int32(imeCounter),
+                fieldCounter: Int32(fieldCounter),
+                editInfo: edits
+            ),
+            true
         )
     }
 
@@ -221,6 +276,15 @@ public final class ATVRemoteClient {
 
     public func clearLocalImeState() {
         imeActive = false
+    }
+
+    private func resetLocalImeState() {
+        if imeActive { imeActive = false }
+        if !imeText.isEmpty { imeText = "" }
+        if fieldCounter != 0 { fieldCounter = 0 }
+        if imeCounter != 0 { imeCounter = 0 }
+        if imeOptions != 0 { imeOptions = 0 }
+        if imeActionId != 0 { imeActionId = 0 }
     }
 
     // MARK: - Internal Session Loop
@@ -275,6 +339,7 @@ public final class ATVRemoteClient {
 
             transport?.cancel()
             transport = nil
+            resetLocalImeState()
 
             guard shouldStayConnected && generation == activeGen && !Task.isCancelled else {
                 break
@@ -352,11 +417,14 @@ public final class ATVRemoteClient {
             if let appInfo = ime.appInfo {
                 let newCounter = Int(appInfo.counter)
                 if imeCounter != newCounter { imeCounter = newCounter }
+                if imeOptions != appInfo.imeOptions { imeOptions = appInfo.imeOptions }
+                if imeActionId != appInfo.actionId { imeActionId = appInfo.actionId }
                 if !appInfo.appPackage.isEmpty && currentAppPackage != appInfo.appPackage {
                     currentAppPackage = appInfo.appPackage
                 }
-                if !appInfo.label.isEmpty && currentAppLabel != appInfo.label {
-                    currentAppLabel = appInfo.label
+                let displayLabel = !appInfo.label.isEmpty ? appInfo.label : appInfo.hintText
+                if !displayLabel.isEmpty && currentAppLabel != displayLabel {
+                    currentAppLabel = displayLabel
                 }
             }
             if let tf = ime.textFieldStatus {
@@ -366,6 +434,8 @@ public final class ATVRemoteClient {
             } else {
                 if fieldCounter != 0 { fieldCounter = 0 }
                 if !imeText.isEmpty { imeText = "" }
+                if imeOptions != 0 { imeOptions = 0 }
+                if imeActionId != 0 { imeActionId = 0 }
             }
         }
 

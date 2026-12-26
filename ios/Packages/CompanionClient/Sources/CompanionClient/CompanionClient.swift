@@ -310,21 +310,6 @@ public final class CompanionClient {
         )
     }
 
-    @discardableResult
-    public func sendText(_ text: String, replace: Bool = true, submitEnter: Bool = false) async throws -> CompanionActionResponse {
-        struct Payload: Encodable {
-            let text: String
-            let replace: Bool
-            let submitEnter: Bool
-        }
-        return try await sendHTTP(
-            method: "POST",
-            path: "/api/system/text",
-            body: Payload(text: text, replace: replace, submitEnter: submitEnter),
-            requiresAuth: true
-        )
-    }
-
     public func fetchPowerMode() async throws -> PowerModeStatusResponse {
         try await sendHTTP(method: "GET", path: "/api/system/power-mode", requiresAuth: true)
     }

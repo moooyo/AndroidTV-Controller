@@ -119,10 +119,8 @@ class MediaStateMonitor(
         accessibilityCollectJob = scope.launch {
             combine(
                 AccessibilitySignals.currentForegroundPackage,
-                AccessibilitySignals.imeFocused,
-                AccessibilitySignals.imeText,
                 AccessibilitySignals.fallbackTitle
-            ) { pkg, ime, imeText, title -> listOf(pkg, ime, imeText, title) }
+            ) { pkg, title -> Pair(pkg, title) }
                 .collect {
                     requestRecompute()
                 }
@@ -452,8 +450,6 @@ class MediaStateMonitor(
         }
 
         val foregroundAppName = foregroundPkg?.let { resolveAppLabel(it) }
-        val imeFocused = AccessibilitySignals.imeFocused.value
-        val imeText = AccessibilitySignals.imeText.value
         val fallbackTitle = AccessibilitySignals.fallbackTitle.value
 
         val resolved = StateResolver.resolve(
@@ -462,8 +458,6 @@ class MediaStateMonitor(
             foregroundPackage = foregroundPkg,
             foregroundAppName = foregroundAppName,
             fallbackTitle = fallbackTitle,
-            imeFocused = imeFocused,
-            imeText = imeText,
             nowWallMs = System.currentTimeMillis(),
             nowElapsedMs = SystemClock.elapsedRealtime(),
             selfPackageName = context.packageName

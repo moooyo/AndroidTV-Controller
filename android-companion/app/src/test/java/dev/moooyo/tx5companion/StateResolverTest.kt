@@ -61,7 +61,6 @@ class StateResolverTest {
             foregroundPackage = "com.google.android.youtube.tv",
             foregroundAppName = "YouTube",
             fallbackTitle = null,
-            imeFocused = false,
             nowWallMs = 1_734_681_234_567L,
             nowElapsedMs = 105_200L
         )
@@ -105,7 +104,6 @@ class StateResolverTest {
             foregroundPackage = "com.google.android.youtube.tv",
             foregroundAppName = "YouTube",
             fallbackTitle = null,
-            imeFocused = false,
             nowWallMs = 5_000L,
             nowElapsedMs = 100_000L
         )
@@ -128,7 +126,6 @@ class StateResolverTest {
             foregroundPackage = "app.orchard.tv",
             foregroundAppName = "Orchard Launcher",
             fallbackTitle = null,
-            imeFocused = false,
             nowWallMs = 2_000L,
             nowElapsedMs = 110_000L
         )
@@ -146,7 +143,6 @@ class StateResolverTest {
             foregroundPackage = TitleExtractor.BV_PACKAGE_NAME,
             foregroundAppName = "BV",
             fallbackTitle = "Bilibili 4K Documentary Episode 1",
-            imeFocused = false,
             nowWallMs = 3_000L,
             nowElapsedMs = 120_000L
         )
@@ -171,7 +167,6 @@ class StateResolverTest {
             foregroundPackage = TitleExtractor.PURELIVE_PACKAGE_NAME,
             foregroundAppName = "PureLive",
             fallbackTitle = "2026 LPL 春季赛官方直播间",
-            imeFocused = false,
             nowWallMs = 3_500L,
             nowElapsedMs = 125_000L
         )
@@ -197,14 +192,12 @@ class StateResolverTest {
             foregroundPackage = "com.google.android.tvlauncher",
             foregroundAppName = "Android TV Home",
             fallbackTitle = "Some Title",
-            imeFocused = true,
             nowWallMs = 4_000L,
             nowElapsedMs = 130_000L
         )
 
         assertEquals(NowPlayingState.TIER_IDLE, state.tier)
         assertFalse(state.isPlaying)
-        assertTrue(state.imeFocused)
         assertNull(state.title)
         assertFalse(state.isLive)
         assertEquals(0L, state.bufferedPositionMs)
@@ -235,7 +228,6 @@ class StateResolverTest {
             queue = listOf(
                 MediaQueueItem(queueId = 123L, title = "Next Video Title", subtitle = "Channel Name")
             ),
-            imeFocused = false,
             timestampMs = 1_734_681_234_567L
         )
 
@@ -249,7 +241,6 @@ class StateResolverTest {
         assertTrue(encoded.contains("\"isLive\":false"))
         assertTrue(encoded.contains("\"canSetPlaybackSpeed\":true"))
         assertTrue(encoded.contains("\"queueId\":123"))
-        assertTrue(encoded.contains("\"imeFocused\":false"))
 
         val decoded = CompanionJson.decodeFromString<WsNowPlayingEvent>(encoded)
         assertEquals("now_playing", decoded.type)
@@ -307,13 +298,12 @@ class StateResolverTest {
         )
         assertFalse(StateResolver.isSemanticallyEquivalent(base, seeked))
 
-        // IME state flip -> not equivalent
-        val imeOpened = base.copy(
-            imeFocused = true,
-            imeText = "hello",
+        // Title change -> not equivalent
+        val titleChanged = base.copy(
+            title = "Next Video",
             timestampMs = 1_000_100L
         )
-        assertFalse(StateResolver.isSemanticallyEquivalent(base, imeOpened))
+        assertFalse(StateResolver.isSemanticallyEquivalent(base, titleChanged))
 
         // Idle state differing only in timestampMs -> equivalent
         val idleA = NowPlayingState(tier = NowPlayingState.TIER_IDLE, timestampMs = 10_000L)

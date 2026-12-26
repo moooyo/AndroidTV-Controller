@@ -63,8 +63,6 @@ object StateResolver {
             previous.canSkipNext != next.canSkipNext ||
             previous.canSkipPrevious != next.canSkipPrevious ||
             previous.canSetPlaybackSpeed != next.canSetPlaybackSpeed ||
-            previous.imeFocused != next.imeFocused ||
-            previous.imeText != next.imeText ||
             previous.queue != next.queue
         ) {
             return false
@@ -162,8 +160,6 @@ object StateResolver {
         foregroundPackage: String?,
         foregroundAppName: String?,
         fallbackTitle: String?,
-        imeFocused: Boolean,
-        imeText: String? = null,
         nowWallMs: Long,
         nowElapsedMs: Long,
         selfPackageName: String = "dev.moooyo.tx5companion"
@@ -204,8 +200,6 @@ object StateResolver {
                 canSkipPrevious = primarySession.canSkipPrevious,
                 canSetPlaybackSpeed = primarySession.canSetPlaybackSpeed,
                 queue = primarySession.queue.take(MAX_QUEUE_ITEMS),
-                imeFocused = imeFocused,
-                imeText = if (imeFocused) imeText else null,
                 timestampMs = nowWallMs
             )
         }
@@ -234,8 +228,6 @@ object StateResolver {
                 canPause = false,
                 canSkipNext = false,
                 canSkipPrevious = false,
-                imeFocused = imeFocused,
-                imeText = if (imeFocused) imeText else null,
                 timestampMs = nowWallMs
             )
         }
@@ -255,7 +247,6 @@ object StateResolver {
             canPause = false,
             canSkipNext = false,
             canSkipPrevious = false,
-            imeFocused = imeFocused,
             timestampMs = nowWallMs
         )
     }

@@ -128,18 +128,6 @@ Response `200`:
 ```
 Response `400`: `{ "error": "invalid_request" }` or `{ "error": "invalid_volume_action" }`.
 
-### `POST /api/system/text` (Auth)
-Body: `{ "text": "interstellar", "submitEnter": false }` (`submitEnter` is optional, default `false`).
-Action: Accessibility text-injection fallback that locates the focused editable `AccessibilityNodeInfo` (across the active window and interactive application windows) and injects text via `ACTION_SET_TEXT` (optionally triggering `ACTION_IME_ENTER` on API 30+ when `submitEnter` is `true`).
-Response `200`:
-```json
-{
-  "ok": true,
-  "handled": true
-}
-```
-Response `400`: `{ "error": "invalid_request" }`.
-
 ### `GET /api/system/power-mode` (Auth)
 Returns the current HDMI-CEC standby mode on the box:
 ```json
@@ -189,7 +177,6 @@ Response `400`: `{ "error": "invalid_request" }` or `{ "error": "invalid_power_m
         "subtitle": "Channel Name"
       }
     ],
-    "imeFocused": false,
     "timestampMs": 1734681234567
   }
 }
@@ -203,7 +190,6 @@ Response `400`: `{ "error": "invalid_request" }` or `{ "error": "invalid_power_m
   - `isLive` (`Boolean`, default `false`): `true` when an active `"session"` has `durationMs <= 0`, or when `"audio_fallback"` is resolved for PureLive (`com.mystyle.purelive.tv`).
   - `canSetPlaybackSpeed` (`Boolean`, default `false`): Checks `PlaybackState.ACTION_SET_PLAYBACK_SPEED` on API 29+.
   - `queue` (`List<MediaQueueItem>`, default `[]`): Up to 12 upcoming items from `MediaController.queue`, each `{ "queueId": Long, "title": String, "subtitle": String? }`.
-  - `imeFocused` (`Boolean`, default `false`): `true` whenever either an editable node holds input focus or an `AccessibilityWindowInfo.TYPE_INPUT_METHOD` virtual keyboard window is visible.
 
 ### Client -> Server Commands
 ```json

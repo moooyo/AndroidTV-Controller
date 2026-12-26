@@ -106,13 +106,6 @@ data class VolumeActionRequest(
 )
 
 @Serializable
-data class SystemTextRequest(
-    val text: String,
-    val submitEnter: Boolean = false,
-    val replace: Boolean = true
-)
-
-@Serializable
 data class VolumeStatusResponse(
     val ok: Boolean = true,
     val volume: Int,
@@ -160,8 +153,6 @@ data class NowPlayingState(
     val canSkipPrevious: Boolean = false,
     val canSetPlaybackSpeed: Boolean = false,
     val queue: List<MediaQueueItem> = emptyList(),
-    val imeFocused: Boolean = false,
-    val imeText: String? = null,
     val timestampMs: Long = 0L
 ) {
     companion object {

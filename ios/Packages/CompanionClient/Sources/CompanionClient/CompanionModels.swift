@@ -41,8 +41,6 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
     public var canSkipPrevious: Bool
     public var canSetPlaybackSpeed: Bool
     public var queue: [MediaQueueItem]
-    public var imeFocused: Bool
-    public var imeText: String?
     public var timestampMs: Int64
 
     public static let idle = NowPlayingState(
@@ -64,8 +62,6 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         canSkipPrevious: false,
         canSetPlaybackSpeed: false,
         queue: [],
-        imeFocused: false,
-        imeText: nil,
         timestampMs: 0
     )
 
@@ -88,8 +84,6 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         canSkipPrevious: Bool = false,
         canSetPlaybackSpeed: Bool = false,
         queue: [MediaQueueItem] = [],
-        imeFocused: Bool = false,
-        imeText: String? = nil,
         timestampMs: Int64 = 0
     ) {
         self.tier = tier
@@ -110,8 +104,6 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         self.canSkipPrevious = canSkipPrevious
         self.canSetPlaybackSpeed = canSetPlaybackSpeed
         self.queue = queue
-        self.imeFocused = imeFocused
-        self.imeText = imeText
         self.timestampMs = timestampMs
     }
 
@@ -134,8 +126,6 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         case canSkipPrevious
         case canSetPlaybackSpeed
         case queue
-        case imeFocused
-        case imeText
         case timestampMs
     }
 
@@ -159,8 +149,6 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         self.canSkipPrevious = try c.decodeIfPresent(Bool.self, forKey: .canSkipPrevious) ?? false
         self.canSetPlaybackSpeed = try c.decodeIfPresent(Bool.self, forKey: .canSetPlaybackSpeed) ?? false
         self.queue = try c.decodeIfPresent([MediaQueueItem].self, forKey: .queue) ?? []
-        self.imeFocused = try c.decodeIfPresent(Bool.self, forKey: .imeFocused) ?? false
-        self.imeText = try c.decodeIfPresent(String.self, forKey: .imeText)
         self.timestampMs = try c.decodeIfPresent(Int64.self, forKey: .timestampMs) ?? 0
     }
 }

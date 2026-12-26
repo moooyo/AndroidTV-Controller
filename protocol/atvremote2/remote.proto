@@ -83,14 +83,19 @@ message RemoteKeyInject {
 
 message RemoteAppInfo {
   int32 counter = 1;
-  int32 int2 = 2;
-  int32 int3 = 3;
-  string int4 = 4;
-  int32 int7 = 7;
-  int32 int8 = 8;
-  string label = 10;
+  int32 input_type = 2;
+  int32 ime_options = 3;
+  string private_ime_options = 4;
+  string action_label = 5;
+  int32 action_id = 6;
+  int32 initial_sel_start = 7;
+  int32 initial_sel_end = 8;
+  int32 initial_caps_mode = 9;
+  string hint_text = 10;
+  string label = 11;
   string app_package = 12;
-  int32 int13 = 13;
+  int32 field_id = 13;
+  string field_name = 14;
 }
 
 message RemoteTextFieldStatus {

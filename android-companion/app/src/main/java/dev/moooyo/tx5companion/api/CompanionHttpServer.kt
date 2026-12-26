@@ -266,21 +266,6 @@ class CompanionHttpServer(
                     call.respond(status)
                 }
 
-                post("/api/system/text") {
-                    if (!call.requireBearerAuth(pairingManager, allowQueryParam = false)) return@post
-                    val req = runCatching {
-                        CompanionJson.decodeFromString<SystemTextRequest>(call.receiveText())
-                    }.getOrNull()
-                    if (req == null) {
-                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_request"))
-                        return@post
-                    }
-                    val handled = withContext(Dispatchers.IO) {
-                        Tx5AccessibilityService.injectText(req.text, req.submitEnter, req.replace)
-                    }
-                    call.respond(HandledResponse(ok = true, handled = handled))
-                }
-
                 get("/api/system/remote-pin") {
                     if (!call.requireBearerAuth(pairingManager, allowQueryParam = false)) return@get
                     val pin = withContext(Dispatchers.IO) { Tx5AccessibilityService.readRemotePairingPin() }

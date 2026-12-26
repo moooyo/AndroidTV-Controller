@@ -70,7 +70,6 @@ struct CompanionModelTests {
                 "subtitle": "Channel Name"
               }
             ],
-            "imeFocused": false,
             "timestampMs": 1734681234567
           }
         }
@@ -100,7 +99,6 @@ struct CompanionModelTests {
         #expect(state.canSkipPrevious == true)
         #expect(state.canSetPlaybackSpeed == true)
         #expect(state.queue == [MediaQueueItem(queueId: 123, title: "Next Video Title", subtitle: "Channel Name")])
-        #expect(state.imeFocused == false)
         #expect(state.timestampMs == 1_734_681_234_567)
 
         // Audio fallback tier & sparse payload defaults
@@ -412,33 +410,6 @@ struct CompanionClientHTTPTests {
                 }
                 return (HTTPURLResponse(url: url, statusCode: 405, httpVersion: nil, headerFields: nil)!, Data())
 
-            case "/api/system/text":
-                guard request.value(forHTTPHeaderField: "Authorization") == "Bearer paired-token-xyz" else {
-                    return (HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil)!, Data())
-                }
-                let bodyData: Data? = {
-                    if let direct = request.httpBody { return direct }
-                    guard let stream = request.httpBodyStream else { return nil }
-                    stream.open()
-                    defer { stream.close() }
-                    var data = Data()
-                    var buffer = [UInt8](repeating: 0, count: 1024)
-                    while stream.hasBytesAvailable {
-                        let read = stream.read(&buffer, maxLength: buffer.count)
-                        if read > 0 {
-                            data.append(buffer, count: read)
-                        } else {
-                            break
-                        }
-                    }
-                    return data
-                }()
-                let text = bodyData
-                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["text"] as? String
-                let handled = (text == "interstellar")
-                let body = #"{"ok":true,"handled":\#(handled ? "true" : "false")}"#
-                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
-
             case "/api/system/power-mode":
                 guard request.value(forHTTPHeaderField: "Authorization") == "Bearer paired-token-xyz" else {
                     return (HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil)!, Data())
@@ -514,14 +485,6 @@ struct CompanionClientHTTPTests {
 
         let volMute = try await client.adjustVolume(.muteToggle)
         #expect(volMute == VolumeStatusResponse(ok: true, volume: 0, maxVolume: 25, muted: true))
-
-        let textHandled = try await client.sendText("interstellar")
-        #expect(textHandled.ok)
-        #expect(textHandled.handled == true)
-
-        let textUnhandled = try await client.sendText("no-focused-field")
-        #expect(textUnhandled.ok)
-        #expect(textUnhandled.handled == false)
 
         let currentPowerMode = try await client.fetchPowerMode()
         #expect(currentPowerMode == PowerModeStatusResponse(ok: true, mode: .tvCec, cecAutoDeviceOff: true, cecOneTouchPlay: true, canModify: true))
