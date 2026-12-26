@@ -1,6 +1,7 @@
 import ATVRemoteKit
 import AVFoundation
 import MediaPlayer
+import os
 import SwiftUI
 import UIKit
 
@@ -40,6 +41,8 @@ final class HardwareVolumeController: NSObject {
 
     private var filter = HardwareVolumeStepFilter(initialVolume: 0.5)
     private var resetWorkItem: DispatchWorkItem?
+    private var audioSessionTask: Task<Void, Never>?
+    private nonisolated static let audioSessionConfigured = OSAllocatedUnfairLock(initialState: false)
 
     func attach(volumeView: MPVolumeView) {
         if volumeSlider == nil {
@@ -57,13 +60,6 @@ final class HardwareVolumeController: NSObject {
         isActive = true
 
         let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.ambient, options: [.mixWithOthers])
-            try session.setActive(true)
-        } catch {
-            // Audio session activation may fail on Simulator; degrade gracefully.
-        }
-
         let current = session.outputVolume
         let now = Date().timeIntervalSinceReferenceDate
         if let trailing = filter.pendingReset, now <= trailing.expiresAt {
@@ -85,6 +81,21 @@ final class HardwareVolumeController: NSObject {
             }
         }
 
+        // Activate AVAudioSession off the main thread so mediaserverd XPC never stalls foreground resume.
+        audioSessionTask?.cancel()
+        audioSessionTask = Task.detached(priority: .userInitiated) {
+            let bgSession = AVAudioSession.sharedInstance()
+            let needsCategory = Self.audioSessionConfigured.withLock { configured -> Bool in
+                if configured { return false }
+                configured = true
+                return true
+            }
+            if needsCategory {
+                try? bgSession.setCategory(.ambient, options: [.mixWithOthers])
+            }
+            try? bgSession.setActive(true)
+        }
+
         // Only nudge into the safe window on foreground entry if the iPhone is pinned near 0% or 100%.
         let effectiveInitial = savedUserVolume ?? current
         if effectiveInitial < safeMinVolume || effectiveInitial > safeMaxVolume {
@@ -101,6 +112,8 @@ final class HardwareVolumeController: NSObject {
         guard isActive else { return }
         isActive = false
 
+        audioSessionTask?.cancel()
+        audioSessionTask = nil
         resetWorkItem?.cancel()
         resetWorkItem = nil
         observation?.invalidate()

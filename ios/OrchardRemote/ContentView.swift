@@ -47,13 +47,9 @@ struct ContentView: View {
                     .transition(.opacity)
                 } else {
                     // States 1 / 2 / 3 / 5: Remote navigation & media playback
-                    if viewModel.isPlayingMedia {
-                        NowPlayingStripView(
-                            state: viewModel.nowPlaying,
-                            onSeekTo: viewModel.seekTo,
-                            onBlindScrubStep: viewModel.blindScrubStep
-                        )
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                    if viewModel.playbackSurfaceFlags.isPlayingMedia {
+                        NowPlayingStripHost(viewModel: viewModel)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     ZStack(alignment: .top) {
@@ -160,7 +156,7 @@ struct ContentView: View {
             .padding(.horizontal, 18)
             .padding(.top, 8)
             .padding(.bottom, viewModel.isKeyboardPresented ? 6 : 14)
-            .animation(.spring(response: 0.28, dampingFraction: 0.88), value: viewModel.isPlayingMedia)
+            .animation(.spring(response: 0.28, dampingFraction: 0.88), value: viewModel.playbackSurfaceFlags.isPlayingMedia)
             .animation(.spring(response: 0.28, dampingFraction: 0.88), value: viewModel.isKeyboardPresented)
 
             // Apple-style side volume bar isolated in its own view so volume steps never re-evaluate ContentView
@@ -177,35 +173,9 @@ struct ContentView: View {
             )
             .zIndex(9)
 
-            // `ⓘ` Media Info / Speed / Queue frosted overlay
-            if viewModel.isMediaInfoPresented {
-                Color.black.opacity(0.55)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        HapticsEngine.shared.navigationTick(intensity: 0.3)
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                            viewModel.isMediaInfoPresented = false
-                        }
-                    }
-                    .transition(.opacity)
-                    .zIndex(12)
-
-                MediaInfoSheetView(
-                    state: viewModel.nowPlaying,
-                    artwork: viewModel.currentArtwork,
-                    onSetSpeed: viewModel.setPlaybackSpeed,
-                    onSkipPrevious: viewModel.skipPrevious,
-                    onSkipNext: viewModel.skipNext,
-                    onSkipQueueItem: viewModel.skipToQueueItem,
-                    onDismiss: {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
-                            viewModel.isMediaInfoPresented = false
-                        }
-                    }
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .zIndex(13)
-            }
+            // `ⓘ` Media Info / Speed / Queue frosted overlay (isolated so nowPlaying/artwork never invalidate ContentView)
+            MediaInfoOverlayHost(viewModel: viewModel)
+                .zIndex(12)
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.88), value: viewModel.isMediaInfoPresented)
         .sheet(
@@ -314,13 +284,13 @@ struct ContentView: View {
 
     @ViewBuilder
     private var mainControlSurface: some View {
-        let np = viewModel.nowPlaying
+        let flags = viewModel.playbackSurfaceFlags
         if viewModel.controlMode == .touchpad {
             TouchpadView(
-                showPlaybackControls: viewModel.isPlayingMedia,
-                isLive: np.isLive,
-                canSkipPrevious: np.canSkipPrevious,
-                canSkipNext: np.canSkipNext,
+                showPlaybackControls: flags.isPlayingMedia,
+                isLive: flags.isLive,
+                canSkipPrevious: flags.canSkipPrevious,
+                canSkipNext: flags.canSkipNext,
                 onNavigate: viewModel.navigate,
                 onSelectTap: viewModel.selectTap,
                 onSelectLongPressStart: viewModel.selectLongPressStart,
@@ -338,10 +308,10 @@ struct ContentView: View {
             )
         } else {
             DPadView(
-                showPlaybackControls: viewModel.isPlayingMedia,
-                isLive: np.isLive,
-                canSkipPrevious: np.canSkipPrevious,
-                canSkipNext: np.canSkipNext,
+                showPlaybackControls: flags.isPlayingMedia,
+                isLive: flags.isLive,
+                canSkipPrevious: flags.canSkipPrevious,
+                canSkipNext: flags.canSkipNext,
                 onNavigate: viewModel.navigate,
                 onSelectTap: viewModel.selectTap,
                 onSelectLongPressStart: viewModel.selectLongPressStart,
@@ -428,6 +398,53 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 2)
+    }
+}
+
+private struct NowPlayingStripHost: View {
+    let viewModel: RemoteViewModel
+
+    var body: some View {
+        NowPlayingStripView(
+            state: viewModel.nowPlaying,
+            onSeekTo: viewModel.seekTo,
+            onBlindScrubStep: viewModel.blindScrubStep
+        )
+    }
+}
+
+private struct MediaInfoOverlayHost: View {
+    let viewModel: RemoteViewModel
+
+    var body: some View {
+        if viewModel.isMediaInfoPresented {
+            ZStack {
+                Color.black.opacity(0.55)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        HapticsEngine.shared.navigationTick(intensity: 0.3)
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                            viewModel.isMediaInfoPresented = false
+                        }
+                    }
+                    .transition(.opacity)
+
+                MediaInfoSheetView(
+                    state: viewModel.nowPlaying,
+                    artwork: viewModel.currentArtwork,
+                    onSetSpeed: viewModel.setPlaybackSpeed,
+                    onSkipPrevious: viewModel.skipPrevious,
+                    onSkipNext: viewModel.skipNext,
+                    onSkipQueueItem: viewModel.skipToQueueItem,
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                            viewModel.isMediaInfoPresented = false
+                        }
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
     }
 }
 

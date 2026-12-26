@@ -20,6 +20,7 @@ final class LiveActivityCoordinator {
     private var lastAuthCheckDate: Date = .distantPast
     private var volumeDebounceTask: Task<Void, Never>?
     private var inFlightUpdateTask: Task<Void, Never>?
+    private var authRefreshTask: Task<Void, Never>?
     private var pendingUpdateState: (id: String, state: OrchardRemoteAttributes.ContentState)?
 
     private static let volumeDebounceNanoseconds: UInt64 = 350_000_000
@@ -30,54 +31,56 @@ final class LiveActivityCoordinator {
     }
 
     init() {
-        let existing = Activity<OrchardRemoteAttributes>.activities
-        if let first = existing.first {
-            self.currentActivityID = first.id
-            self.currentDeviceName = first.attributes.deviceName
-            self.lastPushedState = first.content.state
-            self.hasVerifiedEmptyActivities = false
-        } else {
-            self.hasVerifiedEmptyActivities = true
-        }
-        if existing.count > 1 {
-            let duplicateIDs = Set(existing.dropFirst().map(\.id))
-            Task.detached {
-                await Self.endActivities(matching: duplicateIDs)
-            }
-        }
+        refreshAuthorizationCache()
     }
 
-    /// Refreshes cached ActivityKit state when returning to active foreground.
+    /// Refreshes cached ActivityKit authorization & active activity state off the main thread
+    /// so ActivityKit XPC never blocks app launch or foreground resume frames.
     func refreshAuthorizationCache() {
-        cachedActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
-        lastAuthCheckDate = Date()
+        let trackedID = currentActivityID
+        authRefreshTask?.cancel()
+        authRefreshTask = Task { @MainActor [weak self] in
+            let snapshot = await Task.detached(priority: .utility) {
+                Self.captureActivitySnapshot(trackedID: trackedID)
+            }.value
+            guard !Task.isCancelled, let self else { return }
 
-        guard let id = currentActivityID else { return }
-        if let existing = Activity<OrchardRemoteAttributes>.activities.first(where: { $0.id == id }) {
-            switch existing.activityState {
-            case .dismissed:
-                if let currentSessionKey {
-                    dismissedSessionKey = currentSessionKey
+            self.cachedActivitiesEnabled = snapshot.areActivitiesEnabled
+            self.lastAuthCheckDate = Date()
+
+            if let trackedID = self.currentActivityID, trackedID == snapshot.trackedID {
+                switch snapshot.trackedState {
+                case .dismissed:
+                    if let currentSessionKey = self.currentSessionKey {
+                        self.dismissedSessionKey = currentSessionKey
+                    }
+                    self.currentActivityID = nil
+                    self.currentDeviceName = nil
+                    self.currentSessionKey = nil
+                    self.lastPushedState = nil
+                case .ended, .missing:
+                    self.currentActivityID = nil
+                    self.currentDeviceName = nil
+                    self.currentSessionKey = nil
+                    self.lastPushedState = nil
+                case .active(let name):
+                    self.currentDeviceName = name
                 }
-                currentActivityID = nil
-                currentDeviceName = nil
-                currentSessionKey = nil
-                lastPushedState = nil
-            case .ended:
-                currentActivityID = nil
-                currentDeviceName = nil
-                currentSessionKey = nil
-                lastPushedState = nil
-            case .active, .stale, .pending:
-                currentDeviceName = existing.attributes.deviceName
-            @unknown default:
-                currentDeviceName = existing.attributes.deviceName
+            } else if self.currentActivityID == nil, let first = snapshot.firstActive {
+                self.currentActivityID = first.id
+                self.currentDeviceName = first.deviceName
+                self.lastPushedState = first.state
+                self.hasVerifiedEmptyActivities = false
+            } else if self.currentActivityID == nil && snapshot.totalCount == 0 {
+                self.hasVerifiedEmptyActivities = true
             }
-        } else {
-            currentActivityID = nil
-            currentDeviceName = nil
-            currentSessionKey = nil
-            lastPushedState = nil
+
+            if !snapshot.duplicateIDs.isEmpty {
+                let duplicateIDs = snapshot.duplicateIDs
+                Task.detached(priority: .utility) {
+                    await Self.endActivities(matching: duplicateIDs)
+                }
+            }
         }
     }
 
@@ -116,9 +119,12 @@ final class LiveActivityCoordinator {
         }
 
         let now = Date()
-        if cachedActivitiesEnabled == nil || now.timeIntervalSince(lastAuthCheckDate) >= Self.authCacheIntervalSeconds {
+        if cachedActivitiesEnabled == nil {
             cachedActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
             lastAuthCheckDate = now
+        } else if now.timeIntervalSince(lastAuthCheckDate) >= Self.authCacheIntervalSeconds {
+            lastAuthCheckDate = now
+            refreshAuthorizationCache()
         }
         guard cachedActivitiesEnabled == true else {
             return
@@ -261,6 +267,59 @@ final class LiveActivityCoordinator {
         case updated
         case dismissed
         case missingOrEnded
+    }
+
+    private enum TrackedSnapshotState: Sendable {
+        case active(deviceName: String)
+        case dismissed
+        case ended
+        case missing
+    }
+
+    private struct ActivitySnapshot: Sendable {
+        let areActivitiesEnabled: Bool
+        let trackedID: String?
+        let trackedState: TrackedSnapshotState
+        let firstActive: (id: String, deviceName: String, state: OrchardRemoteAttributes.ContentState)?
+        let duplicateIDs: Set<String>
+        let totalCount: Int
+    }
+
+    nonisolated private static func captureActivitySnapshot(trackedID: String?) -> ActivitySnapshot {
+        let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        let all = Activity<OrchardRemoteAttributes>.activities
+        let trackedState: TrackedSnapshotState
+        if let trackedID, let match = all.first(where: { $0.id == trackedID }) {
+            switch match.activityState {
+            case .dismissed:
+                trackedState = .dismissed
+            case .ended:
+                trackedState = .ended
+            default:
+                trackedState = .active(deviceName: match.attributes.deviceName)
+            }
+        } else {
+            trackedState = .missing
+        }
+
+        let firstActive: (id: String, deviceName: String, state: OrchardRemoteAttributes.ContentState)?
+        let duplicateIDs: Set<String>
+        if let first = all.first {
+            firstActive = (first.id, first.attributes.deviceName, first.content.state)
+            duplicateIDs = all.count > 1 ? Set(all.dropFirst().map(\.id)) : []
+        } else {
+            firstActive = nil
+            duplicateIDs = []
+        }
+
+        return ActivitySnapshot(
+            areActivitiesEnabled: enabled,
+            trackedID: trackedID,
+            trackedState: trackedState,
+            firstActive: firstActive,
+            duplicateIDs: duplicateIDs,
+            totalCount: all.count
+        )
     }
 
     nonisolated private static func updateActivity(
