@@ -140,6 +140,11 @@ struct DevicePairingSheetView: View {
                     .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
                 }
 
+                // Dedicated Bluetooth / Audio Output section (kept exclusively inside settings sheet)
+                if viewModel.pairedProfile?.companionToken != nil {
+                    audioOutputSection
+                }
+
                 // Active paired device status
                 if let profile = viewModel.pairedProfile {
                     Section("Connected TV") {
@@ -327,6 +332,7 @@ struct DevicePairingSheetView: View {
                     manualHost = existingHost
                 }
                 viewModel.startDiscovery()
+                viewModel.refreshAudioOutput()
             }
             .onDisappear {
                 viewModel.stopDiscovery()
@@ -335,6 +341,170 @@ struct DevicePairingSheetView: View {
         .preferredColorScheme(.dark)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder
+    private var audioOutputSection: some View {
+        let audio = viewModel.audioOutput
+        Section("Audio Output") {
+            // Active output status row
+            HStack(spacing: 10) {
+                Image(systemName: audio.activeRoute == .bluetooth ? "headphones" : "tv")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(audio.activeRoute == .bluetooth ? Color.blue : Color.white.opacity(0.85))
+                    .frame(width: 24)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(
+                        audio.activeRoute == .bluetooth
+                            ? (audio.activeDeviceName ?? String(localized: "Bluetooth Audio"))
+                            : String(localized: "TV Speakers (HDMI)")
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+
+                    if audio.activeRoute == .bluetooth, let battery = audio.activeDeviceBattery {
+                        Text("Battery \(battery)%")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(audio.activeRoute == .bluetooth ? "Bluetooth A2DP" : "Default TV Output")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                if viewModel.isAudioOutputActionInFlight {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    statusBadge(text: String(localized: "Active"), ok: true)
+                }
+            }
+            .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+
+            // Quick return to TV speakers when headphones are active
+            if audio.activeRoute == .bluetooth {
+                Button {
+                    viewModel.switchAudioOutputToTV()
+                } label: {
+                    Label("Switch to TV Speakers", systemImage: "tv.and.hifispeaker.fill")
+                        .foregroundStyle(.white)
+                }
+                .disabled(viewModel.isAudioOutputActionInFlight)
+                .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+            }
+
+            // Paired Bluetooth audio devices with Accessibility one-tap Connect / Disconnect
+            if !audio.permissionGranted {
+                Text("Grant BLUETOOTH_CONNECT to Tx5Companion on TV to list paired headphones")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+            } else if audio.devices.isEmpty {
+                Text("No paired Bluetooth headphones or speakers")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+            } else {
+                ForEach(audio.devices) { device in
+                    HStack(spacing: 10) {
+                        Image(systemName: "headphones")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(device.active ? Color.blue : Color.secondary)
+                            .frame(width: 24)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(device.name)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+
+                            HStack(spacing: 6) {
+                                Text(
+                                    device.active
+                                        ? String(localized: "Active")
+                                        : (device.connected ? String(localized: "Connected") : String(localized: "Paired"))
+                                )
+                                if let battery = device.batteryLevel {
+                                    Text("· \(battery)%")
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(device.active ? Color.green : Color.secondary)
+                        }
+
+                        Spacer()
+
+                        if device.connected {
+                            Button("Disconnect") {
+                                viewModel.disconnectBluetoothDevice(device)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(viewModel.isAudioOutputActionInFlight)
+                        } else {
+                            Button("Connect") {
+                                viewModel.connectBluetoothDevice(device)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(viewModel.isAudioOutputActionInFlight)
+                        }
+                    }
+                    .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+                }
+            }
+
+            // Night-mode guard toggle
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(
+                    isOn: Binding(
+                        get: { viewModel.audioOutput.muteOnDisconnect },
+                        set: { viewModel.setMuteOnBluetoothDisconnect($0) }
+                    )
+                ) {
+                    Label("Mute TV on Disconnect", systemImage: "moon.fill")
+                }
+                Text("Automatically mutes TV speakers when Bluetooth headphones disconnect")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+
+            // Native TV overlay & Bluetooth pairing shortcuts
+            Button {
+                viewModel.openTVAudioOutputDialog()
+                dismiss()
+            } label: {
+                Label("Open TV Output Switcher", systemImage: "airplayaudio")
+                    .foregroundStyle(.white)
+            }
+            .disabled(viewModel.isAudioOutputActionInFlight)
+            .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+
+            Button {
+                viewModel.openTVBluetoothPairing()
+                dismiss()
+            } label: {
+                Label("Pair New Bluetooth Device", systemImage: "plus.circle")
+                    .foregroundStyle(.white)
+            }
+            .disabled(viewModel.isAudioOutputActionInFlight)
+            .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+
+            Button {
+                viewModel.openTVBluetoothSettings()
+                dismiss()
+            } label: {
+                Label("TV Bluetooth Settings", systemImage: "gear")
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(viewModel.isAudioOutputActionInFlight)
+            .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+        }
     }
 
     private var clipboardCastDescription: LocalizedStringKey {

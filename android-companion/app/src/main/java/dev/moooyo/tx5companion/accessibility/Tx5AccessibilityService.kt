@@ -233,6 +233,193 @@ class Tx5AccessibilityService : AccessibilityService() {
         }
     }
 
+    fun clickSystemUiMediaOutputItem(targetLabels: List<String>, timeoutMs: Long = 1600L): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val root = findWindowRoot("com.android.systemui")
+            if (root != null) {
+                val matched = findNodeMatchingAnyLabel(root, targetLabels, exactFirst = true)
+                if (matched != null && clickNodeOrClickableAncestor(matched)) {
+                    Log.i(TAG, "Clicked SystemUI Media Output item: ${matched.text}")
+                    return true
+                }
+            }
+            Thread.sleep(110L)
+        }
+        return false
+    }
+
+    /**
+     * Automates Android's Connected Devices / Bluetooth Settings screen to connect or disconnect
+     * a paired Bluetooth audio device when SystemUI's overlay cannot perform the action directly.
+     */
+    fun toggleBluetoothDeviceInSettings(deviceName: String, connect: Boolean): Boolean {
+        val settingsRoot = waitForPackageRoot("com.android.settings", timeoutMs = 2400L) ?: return false
+
+        // 1. Check if device row is already visible on Connected Devices dashboard; otherwise open "查看全部" / "See all".
+        var deviceNode = findNodeMatchingAnyLabel(settingsRoot, listOf(deviceName), exactFirst = true)
+        if (deviceNode == null) {
+            val seeAll = findNodeMatchingAnyLabel(settingsRoot, SEE_ALL_LABELS, exactFirst = true)
+            if (seeAll != null && clickNodeOrClickableAncestor(seeAll)) {
+                Thread.sleep(450L)
+                val updatedRoot = findWindowRoot("com.android.settings")
+                if (updatedRoot != null) {
+                    deviceNode = findNodeMatchingAnyLabel(updatedRoot, listOf(deviceName), exactFirst = true)
+                }
+            }
+        }
+        if (deviceNode == null) {
+            Log.w(TAG, "Bluetooth device '$deviceName' not found in Settings")
+            return false
+        }
+
+        // For disconnect, look for the sibling settings gear button first so we land on Device Details.
+        val clickedDevice = if (!connect) {
+            clickSettingsGearSibling(deviceNode) || clickNodeOrClickableAncestor(deviceNode)
+        } else {
+            clickNodeOrClickableAncestor(deviceNode)
+        }
+        if (!clickedDevice) return false
+
+        Thread.sleep(450L)
+
+        // 2. If a detail page opened with explicit Connect / Disconnect buttons, click the requested action.
+        val detailRoot = findWindowRoot("com.android.settings")
+        if (detailRoot != null) {
+            val actionLabels = if (connect) CONNECT_LABELS else DISCONNECT_LABELS
+            val actionButton = findNodeMatchingAnyLabel(detailRoot, actionLabels, exactFirst = true)
+            if (actionButton != null) {
+                clickNodeOrClickableAncestor(actionButton)
+                Thread.sleep(320L)
+            }
+        }
+
+        // 3. Return cleanly out of Settings back to whatever TV app was playing.
+        repeat(3) {
+            if (findWindowRoot("com.android.settings") == null) return true
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            Thread.sleep(240L)
+        }
+        return true
+    }
+
+    private fun waitForPackageRoot(targetPackage: String, timeoutMs: Long): AccessibilityNodeInfo? {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            findWindowRoot(targetPackage)?.let { return it }
+            Thread.sleep(110L)
+        }
+        return null
+    }
+
+    private fun findWindowRoot(targetPackage: String): AccessibilityNodeInfo? {
+        try {
+            val active = rootInActiveWindow
+            if (active != null && active.packageName?.toString() == targetPackage) {
+                return active
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            for (window in windows) {
+                val root = window.root ?: continue
+                if (root.packageName?.toString() == targetPackage) {
+                    return root
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
+    private fun findNodeMatchingAnyLabel(
+        root: AccessibilityNodeInfo,
+        labels: List<String>,
+        exactFirst: Boolean
+    ): AccessibilityNodeInfo? {
+        val normalizedTargets = labels.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (normalizedTargets.isEmpty()) return null
+
+        val allNodes = ArrayList<AccessibilityNodeInfo>(64)
+        collectAllNodes(root, allNodes, depth = 0, visited = intArrayOf(0))
+
+        if (exactFirst) {
+            for (node in allNodes) {
+                val text = node.text?.toString()?.trim()?.lowercase()
+                val desc = node.contentDescription?.toString()?.trim()?.lowercase()
+                if (normalizedTargets.any { it == text || it == desc }) {
+                    return node
+                }
+            }
+        }
+        for (node in allNodes) {
+            val text = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            if (normalizedTargets.any { t ->
+                    (text.isNotEmpty() && text.contains(t)) || (desc.isNotEmpty() && desc.contains(t))
+                }
+            ) {
+                return node
+            }
+        }
+        return null
+    }
+
+    private fun collectAllNodes(
+        node: AccessibilityNodeInfo?,
+        out: MutableList<AccessibilityNodeInfo>,
+        depth: Int,
+        visited: IntArray
+    ) {
+        if (node == null || depth > MAX_TRAVERSAL_DEPTH || visited[0] >= MAX_NODES_VISITED) return
+        visited[0]++
+        out.add(node)
+        val count = node.childCount
+        for (i in 0 until count) {
+            if (visited[0] >= MAX_NODES_VISITED) break
+            val child = try { node.getChild(i) } catch (_: Exception) { null }
+            if (child != null) {
+                collectAllNodes(child, out, depth + 1, visited)
+            }
+        }
+    }
+
+    private fun clickSettingsGearSibling(deviceTextNode: AccessibilityNodeInfo): Boolean {
+        var row: AccessibilityNodeInfo? = deviceTextNode.parent
+        var hops = 0
+        while (row != null && hops < 4) {
+            val siblings = ArrayList<AccessibilityNodeInfo>(16)
+            collectAllNodes(row, siblings, depth = 0, visited = intArrayOf(0))
+            val gear = siblings.firstOrNull { node ->
+                val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+                val resId = node.viewIdResourceName?.lowercase().orEmpty()
+                (desc.contains("设置") || desc.contains("settings") || resId.contains("settings_button")) &&
+                    node.isClickable
+            }
+            if (gear != null) {
+                return gear.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            row = row.parent
+            hops++
+        }
+        return false
+    }
+
+    private fun clickNodeOrClickableAncestor(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = node
+        var hops = 0
+        while (current != null && hops < 6) {
+            if (current.isClickable && current.isEnabled) {
+                if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+            }
+            current = current.parent
+            hops++
+        }
+        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
     private fun readRemotePairingPinInternal(): String? {
         return try {
             val candidateRoots = ArrayList<AccessibilityNodeInfo>()
@@ -348,6 +535,9 @@ class Tx5AccessibilityService : AccessibilityService() {
         }
 
         private const val REMOTE_SERVICE_PACKAGE = "com.google.android.tv.remote.service"
+        private val SEE_ALL_LABELS = listOf("查看全部", "See all", "查看所有设备")
+        private val CONNECT_LABELS = listOf("连接", "Connect")
+        private val DISCONNECT_LABELS = listOf("断开连接", "断开", "Disconnect")
         private val PIN_WHITESPACE_REGEX = Regex("[\\s\\-]+")
         private val HEX_PIN_REGEX = Regex("^[0-9A-Fa-f]{6}$")
         private val EMBEDDED_HEX_PIN_REGEX = Regex("\\b([0-9A-F]{6})\\b")

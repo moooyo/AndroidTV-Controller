@@ -16,6 +16,7 @@ import dev.moooyo.tx5companion.auth.PairingManager
 import dev.moooyo.tx5companion.auth.SharedPreferencesTokenStore
 import dev.moooyo.tx5companion.media.CompanionNotificationListener
 import dev.moooyo.tx5companion.media.MediaStateMonitor
+import dev.moooyo.tx5companion.system.BluetoothAudioManager
 import dev.moooyo.tx5companion.system.CecPowerManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.net.Inet4Address
@@ -33,6 +34,9 @@ class CompanionApp : Application() {
         private set
 
     lateinit var cecPowerManager: CecPowerManager
+        private set
+
+    lateinit var bluetoothAudioManager: BluetoothAudioManager
         private set
 
     val serviceRunning = MutableStateFlow(false)
@@ -74,6 +78,11 @@ class CompanionApp : Application() {
         mediaStateMonitor = MediaStateMonitor(this)
         appDockManager = AppDockManager(this)
         cecPowerManager = CecPowerManager(this)
+        bluetoothAudioManager = BluetoothAudioManager(
+            context = this,
+            activeMediaPackageProvider = { mediaStateMonitor.stateFlow.value.packageName },
+            accessibilityEnabledProvider = { isAccessibilityEnabled() }
+        )
     }
 
     fun isNotificationListenerEnabled(): Boolean {

@@ -48,6 +48,7 @@ public final class CompanionClient {
 
     public private(set) var connectionState: CompanionConnectionState = .disconnected
     public private(set) var nowPlaying: NowPlayingState = .idle
+    public private(set) var audioOutput: AudioOutputState = .hdmiDefault
     public private(set) var apps: [TVAppItem] = []
     public private(set) var lastPongAt: Date?
     @ObservationIgnored
@@ -325,6 +326,49 @@ public final class CompanionClient {
         )
     }
 
+    @discardableResult
+    public func fetchAudioOutput() async throws -> AudioOutputState {
+        let state: AudioOutputState = try await sendHTTP(
+            method: "GET",
+            path: "/api/system/audio-output",
+            requiresAuth: true
+        )
+        if self.audioOutput != state {
+            self.audioOutput = state
+        }
+        return state
+    }
+
+    @discardableResult
+    public func performAudioOutputAction(
+        _ action: CompanionAudioOutputAction,
+        address: String? = nil,
+        deviceName: String? = nil,
+        muteOnDisconnect: Bool? = nil
+    ) async throws -> AudioOutputActionResponse {
+        struct Payload: Encodable {
+            let action: CompanionAudioOutputAction
+            let address: String?
+            let deviceName: String?
+            let muteOnDisconnect: Bool?
+        }
+        let resp: AudioOutputActionResponse = try await sendHTTP(
+            method: "POST",
+            path: "/api/system/audio-output",
+            body: Payload(
+                action: action,
+                address: address,
+                deviceName: deviceName,
+                muteOnDisconnect: muteOnDisconnect
+            ),
+            requiresAuth: true
+        )
+        if self.audioOutput != resp.state {
+            self.audioOutput = resp.state
+        }
+        return resp
+    }
+
     // MARK: - Fast WebSocket Commands with Automatic HTTP Fallback
 
     /// Sends a command over the active WebSocket for lowest latency, falling back to the equivalent
@@ -565,6 +609,10 @@ public final class CompanionClient {
         case .nowPlaying(let state):
             if self.nowPlaying != state {
                 self.nowPlaying = state
+            }
+        case .audioOutput(let audioState):
+            if self.audioOutput != audioState {
+                self.audioOutput = audioState
             }
         case .volume(let level, let maxLevel, let muted):
             onVolumeUpdate?(level, maxLevel, muted)
