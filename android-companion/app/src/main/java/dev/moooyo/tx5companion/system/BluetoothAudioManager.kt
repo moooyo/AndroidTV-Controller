@@ -19,7 +19,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.provider.Settings
 import android.util.Log
 import dev.moooyo.tx5companion.accessibility.Tx5AccessibilityService
@@ -85,7 +85,12 @@ class BluetoothAudioManager(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private var workerThread: HandlerThread? = null
+    @Volatile
+    private var workerHandler: Handler? = null
+    private val refreshLock = Any()
+    private var pendingRefreshRunnable: Runnable? = null
+    private var pendingNightGuard = false
     private val actionMutex = Mutex()
 
     @Volatile
@@ -125,14 +130,14 @@ class BluetoothAudioManager(
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             if (profile == BluetoothProfile.A2DP) {
                 a2dpProxy = proxy as? BluetoothA2dp
-                refreshState(triggerNightGuard = false)
+                scheduleRefresh(triggerNightGuard = false, delayMs = 0L)
             }
         }
 
         override fun onServiceDisconnected(profile: Int) {
             if (profile == BluetoothProfile.A2DP) {
                 a2dpProxy = null
-                refreshState(triggerNightGuard = false)
+                scheduleRefresh(triggerNightGuard = false, delayMs = 0L)
             }
         }
     }
@@ -140,13 +145,13 @@ class BluetoothAudioManager(
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             if (addedDevices.any { isBluetoothAudioType(it.type) }) {
-                refreshState(triggerNightGuard = true)
+                scheduleRefresh(triggerNightGuard = true, delayMs = REFRESH_DEBOUNCE_MS)
             }
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
             if (removedDevices.any { isBluetoothAudioType(it.type) }) {
-                refreshState(triggerNightGuard = true)
+                scheduleRefresh(triggerNightGuard = true, delayMs = REFRESH_DEBOUNCE_MS)
             }
         }
     }
@@ -169,7 +174,7 @@ class BluetoothAudioManager(
             val shouldGuard = action == BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED ||
                 action == ACTION_A2DP_ACTIVE_DEVICE_CHANGED ||
                 action == BluetoothAdapter.ACTION_STATE_CHANGED
-            refreshState(triggerNightGuard = shouldGuard)
+            scheduleRefresh(triggerNightGuard = shouldGuard, delayMs = REFRESH_DEBOUNCE_MS)
         }
     }
 
@@ -177,7 +182,12 @@ class BluetoothAudioManager(
         if (started) return
         started = true
 
-        audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+        val thread = HandlerThread("Tx5BluetoothAudio").apply { start() }
+        workerThread = thread
+        val handler = Handler(thread.looper)
+        workerHandler = handler
+
+        audioManager.registerAudioDeviceCallback(audioDeviceCallback, handler)
 
         val filter = IntentFilter().apply {
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
@@ -187,10 +197,10 @@ class BluetoothAudioManager(
             addAction(ACTION_BATTERY_LEVEL_CHANGED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_EXPORTED)
+            context.registerReceiver(bluetoothReceiver, filter, null, handler, Context.RECEIVER_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
-            context.registerReceiver(bluetoothReceiver, filter)
+            context.registerReceiver(bluetoothReceiver, filter, null, handler)
         }
 
         runCatching {
@@ -199,12 +209,18 @@ class BluetoothAudioManager(
             Log.w(TAG, "Failed to bind BluetoothA2dp proxy", e)
         }
 
-        refreshState(triggerNightGuard = false)
+        scheduleRefresh(triggerNightGuard = false, delayMs = 0L)
     }
 
     fun stop() {
         if (!started) return
         started = false
+
+        synchronized(refreshLock) {
+            pendingRefreshRunnable?.let { workerHandler?.removeCallbacks(it) }
+            pendingRefreshRunnable = null
+            pendingNightGuard = false
+        }
 
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
         runCatching { context.unregisterReceiver(bluetoothReceiver) }
@@ -212,9 +228,38 @@ class BluetoothAudioManager(
             runCatching { bluetoothManager?.adapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
         }
         a2dpProxy = null
+        workerHandler = null
+        workerThread?.quitSafely()
+        workerThread = null
+    }
+
+    private fun scheduleRefresh(triggerNightGuard: Boolean, delayMs: Long) {
+        val handler = workerHandler ?: return
+        synchronized(refreshLock) {
+            if (triggerNightGuard) pendingNightGuard = true
+            pendingRefreshRunnable?.let { handler.removeCallbacks(it) }
+            val runnable = Runnable {
+                val guard = synchronized(refreshLock) {
+                    pendingRefreshRunnable = null
+                    val flag = pendingNightGuard
+                    pendingNightGuard = false
+                    flag
+                }
+                refreshState(triggerNightGuard = guard)
+            }
+            pendingRefreshRunnable = runnable
+            if (delayMs > 0L) {
+                handler.postDelayed(runnable, delayMs)
+            } else {
+                handler.post(runnable)
+            }
+        }
     }
 
     fun currentStateSnapshot(): AudioOutputState {
+        if (started && workerHandler != null) {
+            return _stateFlow.value
+        }
         return refreshState(triggerNightGuard = false)
     }
 
@@ -622,6 +667,7 @@ class BluetoothAudioManager(
 
     companion object {
         private const val TAG = "Tx5BluetoothAudio"
+        private const val REFRESH_DEBOUNCE_MS = 150L
         private const val PREFS_NAME = "tx5_bluetooth_audio_prefs"
         private const val KEY_MUTE_ON_DISCONNECT = "mute_on_disconnect"
 

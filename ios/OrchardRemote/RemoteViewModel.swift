@@ -134,6 +134,8 @@ final class RemoteViewModel {
     private var observationScheduled: Bool = false
     private var observationGeneration: UInt64 = 0
     private var isAppActive: Bool = true
+    @ObservationIgnored private var didEnterBackground: Bool = false
+    @ObservationIgnored private var hasHandledInitialActive: Bool = false
 
     // MARK: - Computed State
 
@@ -260,14 +262,26 @@ final class RemoteViewModel {
     func handleScenePhase(_ phase: ScenePhase) {
         switch phase {
         case .active:
+            let returningFromBackground = didEnterBackground
+            let isInitialLaunch = !hasHandledInitialActive
+            didEnterBackground = false
+            hasHandledInitialActive = true
             isAppActive = true
             HapticsEngine.shared.prepare()
             liveActivityCoordinator.refreshAuthorizationCache()
             syncHardwareVolumeState()
-            reconnectAll()
-            refreshClipboardCastHint()
+            reconnectAll(fromBackground: returningFromBackground)
+            if returningFromBackground || isInitialLaunch {
+                refreshClipboardCastHint(delayNanoseconds: 120_000_000)
+            }
             reconcileObservedState()
-        case .inactive, .background:
+        case .inactive:
+            isAppActive = false
+            hardwareVolume.stop()
+            resetVolumeSyncState()
+            syncLiveActivity()
+        case .background:
+            didEnterBackground = true
             isAppActive = false
             hardwareVolume.stop()
             resetVolumeSyncState()
@@ -553,18 +567,20 @@ final class RemoteViewModel {
         return client
     }
 
-    func reconnectAll() {
+    func reconnectAll(fromBackground: Bool = true) {
         guard let profile = pairedProfile else { return }
         if profile.isRemotePaired {
             if remoteClient.connectionState == .disconnected {
                 connectRemoteAsync(profile: profile)
             } else {
-                remoteClient.reconnectNow()
+                remoteClient.reconnectNow(staleThresholdSeconds: fromBackground ? 20.0 : .infinity)
             }
         }
         if let companion = companionClient, profile.companionToken != nil {
-            companion.reconnectWebSocketNow()
-            Task { await refreshCompanionAppsAndState(force: false) }
+            if fromBackground || companion.connectionState != .connected {
+                companion.reconnectWebSocketNow(staleThresholdSeconds: fromBackground ? 20.0 : .infinity)
+                Task { await refreshCompanionAppsAndState(force: false) }
+            }
         }
     }
 
@@ -769,8 +785,9 @@ final class RemoteViewModel {
     // MARK: - AppLink Casting (Remote v2 Field 90) & Incoming URLs
 
     /// Checks whether the clipboard contains a recognized TV media link (YouTube / BV / PureLive / Plezy).
-    /// Pre-filters with `detectedPatterns` so non-link clipboard items never trigger a Paste read.
-    func refreshClipboardCastHint() {
+    /// Pre-filters with `detectedPatterns` and reads `UIPasteboard.general.string` off the main thread
+    /// so pasteboard XPC never stalls 120Hz touchpad input or sheet transitions.
+    func refreshClipboardCastHint(delayNanoseconds: UInt64 = 0) {
         guard clipboardCastMode != .off,
               pairedProfile?.isRemotePaired == true,
               !isKeyboardPresented,
@@ -785,6 +802,10 @@ final class RemoteViewModel {
         }
         clipboardCheckTask?.cancel()
         clipboardCheckTask = Task { @MainActor [weak self] in
+            if delayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: delayNanoseconds)
+                guard !Task.isCancelled else { return }
+            }
             let patterns = try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL, \.links])
             let hasLink = patterns?.isEmpty == false
             guard !Task.isCancelled, let self else { return }
@@ -803,9 +824,19 @@ final class RemoteViewModel {
                 return
             }
 
-            guard let raw = UIPasteboard.general.string,
-                  let extracted = TVAppLinkExtractor.extract(from: raw),
-                  extracted.isRecognizedTVMediaLink else {
+            let extracted: ExtractedTVAppLink? = await Task.detached(priority: .utility) {
+                guard let raw = UIPasteboard.general.string else { return nil }
+                return TVAppLinkExtractor.extract(from: raw)
+            }.value
+
+            guard !Task.isCancelled else { return }
+            guard UIPasteboard.general.changeCount == changeCount,
+                  changeCount != self.consumedClipboardChangeCount,
+                  self.clipboardCastMode != .off,
+                  !self.isKeyboardPresented,
+                  !self.isDeviceSheetPresented else { return }
+
+            guard let extracted, extracted.isRecognizedTVMediaLink else {
                 // Non-media URL (or user declined Paste): ignore for this clipboard changeCount.
                 self.consumedClipboardChangeCount = changeCount
                 if self.pendingClipboardLink != nil {

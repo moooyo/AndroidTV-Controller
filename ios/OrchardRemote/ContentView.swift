@@ -212,7 +212,7 @@ struct ContentView: View {
             isPresented: $viewModel.isDeviceSheetPresented,
             onDismiss: {
                 viewModel.consumePendingKeyboardOpenIfNeeded()
-                viewModel.refreshClipboardCastHint()
+                viewModel.refreshClipboardCastHint(delayNanoseconds: 250_000_000)
             }
         ) {
             DevicePairingSheetView(viewModel: viewModel)

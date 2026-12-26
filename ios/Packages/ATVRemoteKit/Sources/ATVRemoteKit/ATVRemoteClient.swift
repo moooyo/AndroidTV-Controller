@@ -139,15 +139,16 @@ public final class ATVRemoteClient {
     }
 
     /// Immediately resets any exponential backoff timer and reconnects (ideal when returning to foreground).
-    /// When the app resumes after being suspended for >6s, forces a fresh TLS session instead of trusting
-    /// a potentially half-open zombie TCP socket that would silently drop the first remote tap.
-    public func reconnectNow(staleThresholdSeconds: TimeInterval = 6.0) {
+    /// When the app resumes after being suspended for >`staleThresholdSeconds`, forces a fresh TLS session
+    /// instead of trusting a potentially half-open zombie TCP socket. Pass `.infinity` when resuming from
+    /// brief `.inactive` overlays (e.g. notifications/sheets) so live TLS sockets are never reset mid-use.
+    public func reconnectNow(staleThresholdSeconds: TimeInterval = 20.0) {
         guard shouldStayConnected, targetHost != nil, identity != nil else { return }
         switch connectionState {
         case .connecting:
             return
         case .connected:
-            if Date().timeIntervalSince(lastActivityAt) > staleThresholdSeconds {
+            if staleThresholdSeconds.isFinite && Date().timeIntervalSince(lastActivityAt) > staleThresholdSeconds {
                 startSessionLoop(initialAttempt: 0)
             }
         case .disconnected, .reconnecting, .needsPairing:
@@ -529,6 +530,7 @@ public final class ATVRemoteClient {
         }
         do {
             try await transport.sendFrame(message.encode())
+            lastActivityAt = Date()
         } catch {
             throw RemoteClientError.sendFailed(error.localizedDescription)
         }
