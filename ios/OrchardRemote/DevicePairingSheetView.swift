@@ -331,8 +331,13 @@ struct DevicePairingSheetView: View {
                 if manualHost.isEmpty, let existingHost = viewModel.pairedProfile?.host {
                     manualHost = existingHost
                 }
-                viewModel.startDiscovery()
                 viewModel.refreshAudioOutput()
+            }
+            .task {
+                // Wait for sheet presentation spring to settle before spinning up Bonjour browsers.
+                try? await Task.sleep(nanoseconds: 280_000_000)
+                guard !Task.isCancelled else { return }
+                viewModel.startDiscovery()
             }
             .onDisappear {
                 viewModel.stopDiscovery()
