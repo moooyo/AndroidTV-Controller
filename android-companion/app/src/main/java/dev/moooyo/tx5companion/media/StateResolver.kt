@@ -20,7 +20,9 @@ data class SessionSnapshot(
     val canSkipNext: Boolean,
     val canSkipPrevious: Boolean,
     val canSetPlaybackSpeed: Boolean = false,
-    val queue: List<MediaQueueItem> = emptyList()
+    val queue: List<MediaQueueItem> = emptyList(),
+    val liveCandidateSinceElapsedMs: Long = 0L,
+    val isLiveConfirmed: Boolean = false
 )
 
 enum class PlaybackStatus {
@@ -41,6 +43,7 @@ object StateResolver {
     const val POSITION_DRIFT_TOLERANCE_MS: Long = 1_500L
     const val PAUSED_POSITION_TOLERANCE_MS: Long = 500L
     const val BUFFERED_POSITION_TOLERANCE_MS: Long = 2_000L
+    const val LIVE_CONFIRMATION_DELAY_MS: Long = 1_800L
 
     /**
      * Determines whether two [NowPlayingState] snapshots represent the same user-visible state,
@@ -163,7 +166,12 @@ object StateResolver {
                 primarySession.playbackState == PlaybackStatus.BUFFERING
             val speed = if (primarySession.playbackSpeed > 0f) primarySession.playbackSpeed else 1.0f
             val durationMs = primarySession.durationMs.coerceAtLeast(0L)
-            val isLive = primarySession.durationMs <= 0L
+            val isLive = durationMs <= 0L && (
+                primarySession.isLiveConfirmed ||
+                    (primarySession.playbackState == PlaybackStatus.PLAYING &&
+                        primarySession.liveCandidateSinceElapsedMs > 0L &&
+                        (nowElapsedMs - primarySession.liveCandidateSinceElapsedMs) >= LIVE_CONFIRMATION_DELAY_MS)
+                )
             val positionMs = extrapolatePositionMs(
                 basePositionMs = primarySession.basePositionMs,
                 lastUpdateElapsedMs = primarySession.lastPositionUpdateElapsedMs,

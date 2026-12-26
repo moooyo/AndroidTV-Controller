@@ -60,12 +60,15 @@ class MediaStateMonitor(
         @Volatile var cachedTitle: String? = null,
         @Volatile var cachedSubtitle: String? = null,
         @Volatile var cachedDurationMs: Long = 0L,
-        @Volatile var cachedArtworkHash: String? = null
+        @Volatile var cachedArtworkHash: String? = null,
+        @Volatile var liveCandidateSinceElapsedMs: Long = 0L,
+        @Volatile var liveConfirmed: Boolean = false
     )
 
     private val lock = Any()
     private val trackedControllers = LinkedHashMap<MediaController, TrackedController>()
     private val appLabelCache = ConcurrentHashMap<String, String>()
+    private var pendingLiveConfirmRunnable: Runnable? = null
 
     @Volatile
     private var audioPlaybackActive: Boolean = false
@@ -137,6 +140,7 @@ class MediaStateMonitor(
         accessibilityCollectJob = null
         recomputeWorkerJob?.cancel()
         recomputeWorkerJob = null
+        scheduleLiveConfirmationCheck(delayMs = null)
 
         try {
             audioManager.unregisterAudioPlaybackCallback(audioPlaybackCallback)
@@ -430,6 +434,8 @@ class MediaStateMonitor(
     }
 
     private fun computeCurrentState(): NowPlayingState {
+        val nowWallMs = System.currentTimeMillis()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
         val trackedList = synchronized(lock) { trackedControllers.values.toList() }
         val foregroundPkg = AccessibilitySignals.currentForegroundPackage.value
 
@@ -443,11 +449,27 @@ class MediaStateMonitor(
         val primaryTracked = selectedLight?.let { sel ->
             lightweightPairs.firstOrNull { it.second == sel }?.first
         }
-        val snapshots = if (primaryTracked != null) {
-            listOf(toSessionSnapshot(primaryTracked, includeHeavyMetadata = true))
+        val snapshots: List<SessionSnapshot>
+        val liveConfirmDelayMs: Long?
+        if (primaryTracked != null) {
+            val primarySnapshot = toSessionSnapshot(primaryTracked, includeHeavyMetadata = true)
+            liveConfirmDelayMs = updateLiveTracking(
+                tracked = primaryTracked,
+                status = primarySnapshot.playbackState,
+                durationMs = primarySnapshot.durationMs,
+                nowElapsedMs = nowElapsedMs
+            )
+            snapshots = listOf(
+                primarySnapshot.copy(
+                    liveCandidateSinceElapsedMs = primaryTracked.liveCandidateSinceElapsedMs,
+                    isLiveConfirmed = primaryTracked.liveConfirmed
+                )
+            )
         } else {
-            lightweightPairs.map { it.second }
+            liveConfirmDelayMs = null
+            snapshots = lightweightPairs.map { it.second }
         }
+        scheduleLiveConfirmationCheck(liveConfirmDelayMs)
 
         val foregroundAppName = foregroundPkg?.let { resolveAppLabel(it) }
         val fallbackTitle = AccessibilitySignals.fallbackTitle.value
@@ -458,8 +480,8 @@ class MediaStateMonitor(
             foregroundPackage = foregroundPkg,
             foregroundAppName = foregroundAppName,
             fallbackTitle = fallbackTitle,
-            nowWallMs = System.currentTimeMillis(),
-            nowElapsedMs = SystemClock.elapsedRealtime(),
+            nowWallMs = nowWallMs,
+            nowElapsedMs = nowElapsedMs,
             selfPackageName = context.packageName
         )
 
@@ -467,6 +489,55 @@ class MediaStateMonitor(
             artworkCache.clearLatest()
         }
         return resolved
+    }
+
+    private fun updateLiveTracking(
+        tracked: TrackedController,
+        status: PlaybackStatus,
+        durationMs: Long,
+        nowElapsedMs: Long
+    ): Long? {
+        synchronized(tracked) {
+            if (durationMs > 0L || status == PlaybackStatus.STOPPED || status == PlaybackStatus.NONE) {
+                tracked.liveCandidateSinceElapsedMs = 0L
+                tracked.liveConfirmed = false
+                return null
+            }
+            if (tracked.liveConfirmed) {
+                return null
+            }
+            if (status != PlaybackStatus.PLAYING) {
+                tracked.liveCandidateSinceElapsedMs = 0L
+                return null
+            }
+            if (tracked.liveCandidateSinceElapsedMs == 0L) {
+                tracked.liveCandidateSinceElapsedMs = nowElapsedMs
+                return StateResolver.LIVE_CONFIRMATION_DELAY_MS
+            }
+            val elapsed = nowElapsedMs - tracked.liveCandidateSinceElapsedMs
+            if (elapsed >= StateResolver.LIVE_CONFIRMATION_DELAY_MS) {
+                tracked.liveConfirmed = true
+                return null
+            }
+            return (StateResolver.LIVE_CONFIRMATION_DELAY_MS - elapsed).coerceAtLeast(1L)
+        }
+    }
+
+    private fun scheduleLiveConfirmationCheck(delayMs: Long?) {
+        synchronized(lock) {
+            pendingLiveConfirmRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingLiveConfirmRunnable = null
+            if (delayMs == null || !started) return
+
+            val runnable = Runnable {
+                synchronized(lock) {
+                    pendingLiveConfirmRunnable = null
+                }
+                requestRecompute()
+            }
+            pendingLiveConfirmRunnable = runnable
+            mainHandler.postDelayed(runnable, delayMs)
+        }
     }
 
     private fun toSessionSnapshot(
@@ -557,10 +628,12 @@ class MediaStateMonitor(
             if (tracked.parsedMetadataVersion == latestVersion && !stillEvicted) return
 
             val metadata = tracked.metadata
-            tracked.cachedTitle = metadata?.let {
+            val previousTitle = tracked.cachedTitle
+            val nextTitle = metadata?.let {
                 it.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
                     ?: it.getString(MediaMetadata.METADATA_KEY_TITLE)
             }?.trim()?.takeIf { it.isNotEmpty() }
+            tracked.cachedTitle = nextTitle
 
             tracked.cachedSubtitle = metadata?.let {
                 it.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
@@ -569,7 +642,12 @@ class MediaStateMonitor(
                     ?: it.getString(MediaMetadata.METADATA_KEY_ALBUM)
             }?.trim()?.takeIf { it.isNotEmpty() }
 
-            tracked.cachedDurationMs = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+            val nextDurationMs = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+            tracked.cachedDurationMs = nextDurationMs
+            if (nextDurationMs > 0L || (nextTitle != null && previousTitle != null && nextTitle != previousTitle)) {
+                tracked.liveCandidateSinceElapsedMs = 0L
+                tracked.liveConfirmed = false
+            }
             tracked.cachedArtworkHash = extractArtworkHash(metadata)
             tracked.parsedMetadataVersion = latestVersion
         }

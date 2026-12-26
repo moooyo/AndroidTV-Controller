@@ -32,7 +32,9 @@ class StateResolverTest {
         queue: List<MediaQueueItem> = listOf(
             MediaQueueItem(queueId = 101L, title = "Up Next 1", subtitle = "Channel A"),
             MediaQueueItem(queueId = 102L, title = "Up Next 2", subtitle = null)
-        )
+        ),
+        liveCandidateSinceElapsedMs: Long = 0L,
+        isLiveConfirmed: Boolean = false
     ) = SessionSnapshot(
         packageName = "com.google.android.youtube.tv",
         appName = "YouTube",
@@ -50,7 +52,9 @@ class StateResolverTest {
         canSkipNext = true,
         canSkipPrevious = true,
         canSetPlaybackSpeed = canSetPlaybackSpeed,
-        queue = queue
+        queue = queue,
+        liveCandidateSinceElapsedMs = liveCandidateSinceElapsedMs,
+        isLiveConfirmed = isLiveConfirmed
     )
 
     @Test
@@ -87,7 +91,7 @@ class StateResolverTest {
     }
 
     @Test
-    fun liveSessionSetsIsLiveAndCapsQueueToTwelveItems() {
+    fun liveSessionSetsIsLiveAfterConfirmationWindowEvenWhenSeekableDvr() {
         val oversizedQueue = (1..18).map { i ->
             MediaQueueItem(queueId = i.toLong(), title = "Episode $i", subtitle = "Show")
         }
@@ -97,7 +101,8 @@ class StateResolverTest {
                     durationMs = 0L,
                     bufferedPositionMs = -1L,
                     canSetPlaybackSpeed = false,
-                    queue = oversizedQueue
+                    queue = oversizedQueue,
+                    liveCandidateSinceElapsedMs = 98_000L // 2.0s elapsed >= 1.8s confirmation window; canSeek = true (DVR)
                 )
             ),
             audioPlaybackActive = true,
@@ -116,6 +121,81 @@ class StateResolverTest {
         assertEquals(12, state.queue.size)
         assertEquals(1L, state.queue.first().queueId)
         assertEquals(12L, state.queue.last().queueId)
+    }
+
+    @Test
+    fun startupBufferingAndShortZeroDurationPlayingDoNotFlashLive() {
+        val buffering = StateResolver.resolve(
+            sessions = listOf(
+                youtubeSession(
+                    status = PlaybackStatus.BUFFERING,
+                    durationMs = 0L,
+                    liveCandidateSinceElapsedMs = 95_000L
+                )
+            ),
+            audioPlaybackActive = false,
+            foregroundPackage = "com.google.android.youtube.tv",
+            foregroundAppName = "YouTube",
+            fallbackTitle = null,
+            nowWallMs = 5_000L,
+            nowElapsedMs = 100_000L
+        )
+        assertEquals(NowPlayingState.TIER_SESSION, buffering.tier)
+        assertFalse(buffering.isLive)
+
+        val earlyPlaying = StateResolver.resolve(
+            sessions = listOf(
+                youtubeSession(
+                    status = PlaybackStatus.PLAYING,
+                    durationMs = 0L,
+                    liveCandidateSinceElapsedMs = 99_200L // only 800ms elapsed (< 1.8s)
+                )
+            ),
+            audioPlaybackActive = true,
+            foregroundPackage = "com.google.android.youtube.tv",
+            foregroundAppName = "YouTube",
+            fallbackTitle = null,
+            nowWallMs = 5_500L,
+            nowElapsedMs = 100_000L
+        )
+        assertEquals(NowPlayingState.TIER_SESSION, earlyPlaying.tier)
+        assertFalse(earlyPlaying.isLive)
+
+        // Already-confirmed live stream stays LIVE while briefly paused or buffering.
+        val pausedConfirmedLive = StateResolver.resolve(
+            sessions = listOf(
+                youtubeSession(
+                    status = PlaybackStatus.PAUSED,
+                    durationMs = 0L,
+                    isLiveConfirmed = true
+                )
+            ),
+            audioPlaybackActive = false,
+            foregroundPackage = "com.google.android.youtube.tv",
+            foregroundAppName = "YouTube",
+            fallbackTitle = null,
+            nowWallMs = 6_000L,
+            nowElapsedMs = 105_000L
+        )
+        assertTrue(pausedConfirmedLive.isLive)
+
+        // Once positive duration arrives, isLive always clears even if previously marked.
+        val resolvedVod = StateResolver.resolve(
+            sessions = listOf(
+                youtubeSession(
+                    status = PlaybackStatus.PLAYING,
+                    durationMs = 600_000L,
+                    isLiveConfirmed = true
+                )
+            ),
+            audioPlaybackActive = true,
+            foregroundPackage = "com.google.android.youtube.tv",
+            foregroundAppName = "YouTube",
+            fallbackTitle = null,
+            nowWallMs = 6_500L,
+            nowElapsedMs = 106_000L
+        )
+        assertFalse(resolvedVod.isLive)
     }
 
     @Test
