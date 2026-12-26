@@ -12,10 +12,16 @@ struct OrchardRemoteApp: App {
             } else {
                 ContentView(viewModel: viewModel)
                     .preferredColorScheme(.dark)
+                    .onOpenURL { url in
+                        viewModel.handleIncomingURL(url)
+                    }
             }
             #else
             ContentView(viewModel: viewModel)
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    viewModel.handleIncomingURL(url)
+                }
             #endif
         }
     }

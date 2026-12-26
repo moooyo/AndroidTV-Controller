@@ -28,10 +28,13 @@ struct ContentView: View {
                     // State 4: Native Apple TV Remote inline text input state
                     InlineKeyboardStageView(
                         text: $viewModel.keyboardText,
+                        fieldTraits: viewModel.imeFieldTraits,
+                        completions: viewModel.imeCompletions,
                         onNavigate: viewModel.navigate,
                         onSelectTap: viewModel.selectTap,
                         onTextEdited: viewModel.handleLocalKeyboardEdit,
                         onComposingChanged: viewModel.handleLocalKeyboardComposingChanged,
+                        onSelectCompletion: viewModel.selectImeCompletion,
                         onSubmit: { text in
                             viewModel.sendTextToTV(text)
                             viewModel.dismissKeyboard(closeTVInput: false)
@@ -53,30 +56,101 @@ struct ContentView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
-                    ZStack(alignment: .topTrailing) {
+                    ZStack(alignment: .top) {
                         mainControlSurface
 
-                        // Subtle floating keyboard recall pill only when TV IME is active while user dismissed phone keyboard
-                        if viewModel.isTVExpectingKeyboard {
-                            Button {
-                                HapticsEngine.shared.buttonClick()
-                                viewModel.openKeyboardManually()
-                            } label: {
-                                Image(systemName: "keyboard")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .frame(width: 40, height: 40)
-                                    .background(
-                                        Circle()
-                                            .fill(Color(red: 0.22, green: 0.22, blue: 0.24))
-                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
-                                    )
+                        HStack(alignment: .top) {
+                            // Zero-nag floating Cast Link pill when clipboard contains a probable URL
+                            if viewModel.statusToastMessage == nil
+                                && viewModel.hasCastableClipboardURL
+                                && viewModel.pairedProfile?.isRemotePaired == true {
+                                HStack(spacing: 0) {
+                                    Button {
+                                        HapticsEngine.shared.buttonClick()
+                                        viewModel.castClipboardLink()
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "airplayvideo")
+                                                .font(.system(size: 13, weight: .semibold))
+                                            Text("Cast Link")
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .lineLimit(1)
+                                        }
+                                        .foregroundStyle(.white.opacity(0.95))
+                                        .padding(.leading, 13)
+                                        .padding(.trailing, 8)
+                                        .frame(height: 38)
+                                    }
+                                    .buttonStyle(ScalePressButtonStyle())
+
+                                    Button {
+                                        HapticsEngine.shared.navigationTick(intensity: 0.35)
+                                        viewModel.dismissClipboardCastHint()
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.5))
+                                            .frame(width: 28, height: 38)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(ScalePressButtonStyle())
+                                    .accessibilityLabel("Dismiss link banner")
+                                }
+                                .background(
+                                    Capsule()
+                                        .fill(Color(red: 0.22, green: 0.22, blue: 0.24))
+                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+                                )
+                                .transition(.scale(scale: 0.85, anchor: .topLeading).combined(with: .opacity))
                             }
-                            .buttonStyle(ScalePressButtonStyle())
+
+                            Spacer(minLength: 0)
+
+                            // Subtle floating keyboard recall pill only when TV IME is active while user dismissed phone keyboard
+                            if viewModel.isTVExpectingKeyboard {
+                                Button {
+                                    HapticsEngine.shared.buttonClick()
+                                    viewModel.openKeyboardManually()
+                                } label: {
+                                    Image(systemName: "keyboard")
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                        .frame(width: 40, height: 40)
+                                        .background(
+                                            Circle()
+                                                .fill(Color(red: 0.22, green: 0.22, blue: 0.24))
+                                                .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+                                        )
+                                }
+                                .buttonStyle(ScalePressButtonStyle())
+                                .transition(.scale(scale: 0.8).combined(with: .opacity))
+                                .accessibilityLabel("Show TV Keyboard")
+                            }
+                        }
+                        .padding(.top, 14)
+                        .padding(.horizontal, 14)
+
+                        if let toast = viewModel.statusToastMessage {
+                            HStack(spacing: 6) {
+                                Image(systemName: "airplayvideo")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.85))
+                                Text(toast)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.95))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 36)
+                            .background(
+                                Capsule()
+                                    .fill(Color(red: 0.16, green: 0.16, blue: 0.18).opacity(0.96))
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+                                    .shadow(color: .black.opacity(0.45), radius: 10, x: 0, y: 4)
+                            )
                             .padding(.top, 14)
-                            .padding(.trailing, 14)
-                            .transition(.scale(scale: 0.8).combined(with: .opacity))
-                            .accessibilityLabel("Show TV Keyboard")
+                            .allowsHitTesting(false)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
                     }
 
@@ -414,9 +488,11 @@ private struct AppLauncherOverlayHost: View {
             AppLauncherPopoverView(
                 apps: viewModel.tvApps,
                 isCompanionPaired: viewModel.pairedProfile?.companionToken != nil,
+                canCastLink: viewModel.pairedProfile?.isRemotePaired == true,
                 isLoadingApps: viewModel.isLoadingApps,
                 iconProvider: viewModel.icon(for:),
                 onSelectApp: viewModel.launchApp,
+                onCastClipboardLink: viewModel.castClipboardLink,
                 onOpenPairing: {
                     withAnimation(.spring(response: 0.2, dampingFraction: 0.88)) {
                         viewModel.isAppPopoverPresented = false

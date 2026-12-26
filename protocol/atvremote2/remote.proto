@@ -154,6 +154,19 @@ message RemoteImeTextFieldUpdate {
   RemoteTextFieldStatus text_field_status = 2;
 }
 
+message RemoteImeCompletion {
+  int64 id = 1;
+  int32 position = 2;
+  string text = 3;
+  string label = 4;
+}
+
+// Server -> Client field 29: TV IME completion suggestions (onDisplayCompletions).
+message RemoteImeCompletions {
+  int32 counter = 1;
+  repeated RemoteImeCompletion completions = 2;
+}
+
 message RemoteStart {
   bool started = 1;
 }
@@ -187,6 +200,7 @@ message RemoteMessage {
   RemoteImeBatchEdit remote_ime_batch_edit = 21;
   RemoteImeTextFieldUpdate remote_ime_text_field_update = 22;
   RemoteImeSelection remote_ime_selection_update = 23;
+  RemoteImeCompletions remote_ime_completions = 29;
   RemoteStart remote_start = 40;
   RemoteSetVolumeLevel remote_set_volume_level = 50;
   RemoteAdjustVolumeLevel remote_adjust_volume_level = 51;
