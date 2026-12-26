@@ -64,6 +64,12 @@ public struct ProtoEncoder: Sendable {
         writeVarint(UInt64(bitPattern: Int64(value)))
     }
 
+    public mutating func writeInt64(_ value: Int64, fieldNumber: Int, omitDefault: Bool = true) {
+        if omitDefault && value == 0 { return }
+        writeTag(fieldNumber: fieldNumber, wireType: .varint)
+        writeVarint(UInt64(bitPattern: value))
+    }
+
     public mutating func writeUInt32(_ value: UInt32, fieldNumber: Int, omitDefault: Bool = true) {
         if omitDefault && value == 0 { return }
         writeTag(fieldNumber: fieldNumber, wireType: .varint)
@@ -143,6 +149,10 @@ public struct ProtoDecoder: Sendable {
 
     public mutating func readInt32() throws -> Int32 {
         Int32(truncatingIfNeeded: try readVarint())
+    }
+
+    public mutating func readInt64() throws -> Int64 {
+        Int64(bitPattern: try readVarint())
     }
 
     public mutating func readUInt32() throws -> UInt32 {

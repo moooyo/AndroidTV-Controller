@@ -8,9 +8,11 @@ import UIKit
 struct AppLauncherPopoverView: View {
     let apps: [TVAppItem]
     let isCompanionPaired: Bool
+    let canCastLink: Bool
     let isLoadingApps: Bool
     let iconProvider: (TVAppItem) -> UIImage?
     let onSelectApp: (TVAppItem) -> Void
+    let onCastClipboardLink: () -> Void
     let onOpenPairing: () -> Void
     let onDismiss: () -> Void
 
@@ -30,7 +32,7 @@ struct AppLauncherPopoverView: View {
 
     @ViewBuilder
     private var popoverBody: some View {
-        Group {
+        VStack(spacing: 0) {
             if !isCompanionPaired {
                 VStack(spacing: 12) {
                     Image(systemName: "qrcode.viewfinder")
@@ -88,6 +90,35 @@ struct AppLauncherPopoverView: View {
                     }
                     .padding(18)
                 }
+            }
+
+            if canCastLink {
+                Rectangle()
+                    .fill(Color.white.opacity(0.1))
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 16)
+
+                Button {
+                    HapticsEngine.shared.buttonClick()
+                    onCastClipboardLink()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "airplayvideo")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                        Text("Cast Clipboard Link")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                    .padding(.horizontal, 18)
+                    .frame(height: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(ScalePressButtonStyle())
             }
         }
         .frame(width: 306)

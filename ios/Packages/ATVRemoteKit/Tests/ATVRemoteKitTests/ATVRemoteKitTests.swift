@@ -27,6 +27,17 @@ struct ProtoWireTests {
             #expect(tag.wireType == .varint)
             #expect(try decoder.readInt32() == value)
         }
+
+        let int64Values: [Int64] = [-1, -9_000_000_000, Int64.min, Int64.max, 0, 123_456_789_012]
+        for value in int64Values {
+            var encoder = ProtoEncoder()
+            encoder.writeInt64(value, fieldNumber: 1, omitDefault: false)
+            var decoder = ProtoDecoder(data: encoder.data)
+            let tag = try #require(try decoder.readTag())
+            #expect(tag.fieldNumber == 1)
+            #expect(tag.wireType == .varint)
+            #expect(try decoder.readInt64() == value)
+        }
     }
 
     @Test("Unknown fields of all wire types are skipped cleanly")
@@ -270,6 +281,20 @@ struct ATVProtocolMessageTests {
         )
         #expect(try RemoteMessage(decoding: imeSel.encode()) == imeSel)
 
+        // Server -> Client field 29: RemoteImeCompletions (tag = (29 << 3) | 2 = 0xEA 0x01)
+        let imeCompletions = RemoteMessage(
+            remoteImeCompletions: RemoteImeCompletions(
+                counter: 12,
+                completions: [
+                    RemoteImeCompletion(id: 101, position: 0, text: "arcane season 2", label: "Arcane Season 2"),
+                    RemoteImeCompletion(id: 102, position: 1, text: "arcane soundtrack", label: "")
+                ]
+            )
+        )
+        let completionsWire = imeCompletions.encode()
+        #expect(Array(completionsWire.prefix(2)) == [0xEA, 0x01])
+        #expect(try RemoteMessage(decoding: completionsWire) == imeCompletions)
+
         let appLink = RemoteMessage(
             remoteAppLinkLaunchRequest: RemoteAppLinkLaunchRequest(appLink: "https://youtube.com")
         )
@@ -390,6 +415,140 @@ struct ATVProtocolMessageTests {
         #expect(client.fieldCounter == 0)
         #expect(client.imeText == "")
         #expect(client.resolvedEditorAction == nil)
+    }
+
+    @Test("ATVRemoteClient tracks IME completions per counter and clears on hide or focus change")
+    @MainActor
+    func imeCompletionsLifecycle() {
+        let client = ATVRemoteClient()
+
+        client.applyIncomingImeMessage(
+            RemoteMessage(
+                remoteImeKeyInject: RemoteImeKeyInject(
+                    appInfo: RemoteAppInfo(counter: 20, inputType: 0x01, imeOptions: 3, hintText: "Search YouTube"),
+                    textFieldStatus: RemoteTextFieldStatus(counterField: 1, value: "arc")
+                )
+            )
+        )
+        client.applyIncomingImeMessage(
+            RemoteMessage(remoteImeShowWindow: RemoteImeShowWindow(shown: true))
+        )
+        #expect(client.imeHintText == "Search YouTube")
+        #expect(client.imeFieldTraits.returnKeyKind == .search)
+
+        // Matching counter populates completions and filters blank items.
+        client.applyIncomingImeMessage(
+            RemoteMessage(
+                remoteImeCompletions: RemoteImeCompletions(
+                    counter: 20,
+                    completions: [
+                        RemoteImeCompletion(id: 1, position: 0, text: "arcane", label: "Arcane"),
+                        RemoteImeCompletion(id: 2, position: 1, text: "", label: ""),
+                        RemoteImeCompletion(id: 3, position: 2, text: "arcade", label: "")
+                    ]
+                )
+            )
+        )
+        #expect(client.imeCompletions.count == 2)
+        #expect(client.imeCompletions[0].displayText == "Arcane")
+        #expect(client.imeCompletions[0].commitText == "arcane")
+        #expect(client.imeCompletions[1].displayText == "arcade")
+
+        // Stale counter is ignored.
+        client.applyIncomingImeMessage(
+            RemoteMessage(
+                remoteImeCompletions: RemoteImeCompletions(
+                    counter: 19,
+                    completions: [RemoteImeCompletion(id: 9, position: 0, text: "stale", label: "Stale")]
+                )
+            )
+        )
+        #expect(client.imeCompletions.count == 2)
+        #expect(client.imeCompletions[0].commitText == "arcane")
+
+        // Hiding IME window clears completions.
+        client.applyIncomingImeMessage(
+            RemoteMessage(remoteImeShowWindow: RemoteImeShowWindow(shown: false))
+        )
+        #expect(client.imeCompletions.isEmpty)
+    }
+
+    @Test("RemoteImeFieldTraits maps Android InputType and EditorInfo imeOptions accurately")
+    func imeFieldTraitsMapping() {
+        // Password text field with DONE action
+        let password = RemoteImeFieldTraits(inputType: 0x0000_0081, imeOptions: 0x1000_0006, hintText: "  Wi-Fi Password  ")
+        #expect(password.isSecure == true)
+        #expect(password.keyboardKind == .default)
+        #expect(password.returnKeyKind == .done)
+        #expect(password.disableAutocorrection == true)
+        #expect(password.autocapitalization == .none)
+        #expect(password.hintText == "Wi-Fi Password")
+
+        // Numeric PIN password
+        let pin = RemoteImeFieldTraits(inputType: 0x0000_0012, imeOptions: 2, hintText: "PIN")
+        #expect(pin.isSecure == true)
+        #expect(pin.keyboardKind == .numberPad)
+        #expect(pin.returnKeyKind == .go)
+
+        // Decimal vs signed number
+        #expect(RemoteImeFieldTraits(inputType: 0x0000_2002, imeOptions: 0, hintText: "").keyboardKind == .decimalPad)
+        #expect(RemoteImeFieldTraits(inputType: 0x0000_1002, imeOptions: 0, hintText: "").keyboardKind == .numbersAndPunctuation)
+        #expect(RemoteImeFieldTraits(inputType: 0x0000_0003, imeOptions: 5, hintText: "").keyboardKind == .phonePad)
+        #expect(RemoteImeFieldTraits(inputType: 0x0000_0003, imeOptions: 5, hintText: "").returnKeyKind == .next)
+
+        // URI & Email
+        let uri = RemoteImeFieldTraits(inputType: 0x0000_0011, imeOptions: 2, hintText: "Server URL")
+        #expect(uri.keyboardKind == .url)
+        #expect(uri.disableAutocorrection == true)
+        #expect(uri.returnKeyKind == .go)
+
+        let email = RemoteImeFieldTraits(inputType: 0x0000_0021, imeOptions: 5, hintText: "Email")
+        #expect(email.keyboardKind == .emailAddress)
+        #expect(email.disableAutocorrection == true)
+
+        // Search box with sentence capitalization
+        let search = RemoteImeFieldTraits(inputType: 0x0000_4001, imeOptions: 3, hintText: "Search movies")
+        #expect(search.keyboardKind == .default)
+        #expect(search.autocapitalization == .sentences)
+        #expect(search.returnKeyKind == .search)
+        #expect(search.isSecure == false)
+    }
+
+    @Test("TVAppLinkExtractor extracts and normalizes YouTube, Bilibili, Live, and custom scheme links")
+    func tvAppLinkExtraction() {
+        // YouTube youtu.be with timestamp + tracking si=
+        let ytShort = TVAppLinkExtractor.extract(from: "Check this out https://youtu.be/dQw4w9WgXcQ?si=abc123&t=42")
+        #expect(ytShort?.kind == .youtube)
+        #expect(ytShort?.urlString == "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42")
+
+        // YouTube Shorts -> canonical /watch?v=
+        let ytShorts = TVAppLinkExtractor.extract(from: "https://youtube.com/shorts/abcDEF12345?feature=share")
+        #expect(ytShorts?.kind == .youtube)
+        #expect(ytShorts?.urlString == "https://www.youtube.com/watch?v=abcDEF12345")
+
+        // YouTube Live -> canonical /watch?v=
+        let ytLive = TVAppLinkExtractor.extract(from: "https://m.youtube.com/live/liveID99999")
+        #expect(ytLive?.kind == .youtube)
+        #expect(ytLive?.urlString == "https://www.youtube.com/watch?v=liveID99999")
+
+        // Bilibili share text with CJK punctuation
+        let biliShare = TVAppLinkExtractor.extract(from: "【4K HDR 演示片】 https://b23.tv/AbCdEfG。")
+        #expect(biliShare?.kind == .bilibili)
+        #expect(biliShare?.urlString == "https://b23.tv/AbCdEfG")
+
+        // Live streaming URLs
+        #expect(TVAppLinkExtractor.extract(from: "https://live.bilibili.com/21452505")?.kind == .bilibiliLive)
+        #expect(TVAppLinkExtractor.extract(from: "https://www.huya.com/660000")?.kind == .huya)
+        #expect(TVAppLinkExtractor.extract(from: "https://www.douyu.com/9999")?.kind == .douyu)
+        #expect(TVAppLinkExtractor.extract(from: "https://live.douyin.com/123456")?.kind == .douyin)
+
+        // Custom TV deep-link schemes
+        #expect(TVAppLinkExtractor.extract(from: "plezy://media/12345")?.kind == .plezy)
+        #expect(TVAppLinkExtractor.extract(from: "purelive://room/huya/660000")?.kind == .pureLive)
+
+        // Non-URL text returns nil
+        #expect(TVAppLinkExtractor.extract(from: "just some random text without links") == nil)
+        #expect(TVAppLinkExtractor.extract(from: "   ") == nil)
     }
 }
 

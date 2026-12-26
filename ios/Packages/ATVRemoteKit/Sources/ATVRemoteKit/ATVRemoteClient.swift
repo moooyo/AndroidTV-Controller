@@ -46,12 +46,24 @@ public final class ATVRemoteClient {
     public private(set) var currentAppLabel: String?
     public private(set) var imeCounter: Int = 0
     public private(set) var fieldCounter: Int = 0
+    public private(set) var imeInputType: Int32 = 0
     public private(set) var imeOptions: Int32 = 0
     public private(set) var imeActionId: Int32 = 0
+    public private(set) var imeHintText: String = ""
+    public private(set) var imeCompletions: [RemoteImeCompletion] = []
     public private(set) var imeActive: Bool = false
     public private(set) var imeShowGeneration: Int = 0
     public private(set) var imeText: String = ""
     public private(set) var tvDeviceInfo: RemoteDeviceInfo?
+
+    /// Mapped iOS input field traits derived from Android TV's `EditorInfo`.
+    public var imeFieldTraits: RemoteImeFieldTraits {
+        RemoteImeFieldTraits(
+            inputType: imeInputType,
+            imeOptions: imeOptions,
+            hintText: imeHintText
+        )
+    }
 
     /// Resolves the Android `EditorInfo` action ID for `InputConnection.performEditorAction`,
     /// or `nil` when the TV field left `imeOptions` as unspecified/none (requiring a key fallback).
@@ -153,7 +165,10 @@ public final class ATVRemoteClient {
             try await sendMessage(message)
             return
         }
+        try await sendReliableMessage(message)
+    }
 
+    private func sendReliableMessage(_ message: RemoteMessage) async throws {
         if connectionState != .connected {
             reconnectNow(staleThresholdSeconds: 0)
             guard await waitForConnected(timeoutNanoseconds: 700_000_000) else {
@@ -259,7 +274,7 @@ public final class ATVRemoteClient {
         let message = RemoteMessage(
             remoteAppLinkLaunchRequest: RemoteAppLinkLaunchRequest(appLink: appLink)
         )
-        try await sendMessage(message)
+        try await sendReliableMessage(message)
     }
 
     public func sendPowerToggle() async throws {
@@ -276,6 +291,7 @@ public final class ATVRemoteClient {
 
     public func clearLocalImeState() {
         imeActive = false
+        if !imeCompletions.isEmpty { imeCompletions = [] }
     }
 
     private func resetLocalImeState() {
@@ -283,8 +299,11 @@ public final class ATVRemoteClient {
         if !imeText.isEmpty { imeText = "" }
         if fieldCounter != 0 { fieldCounter = 0 }
         if imeCounter != 0 { imeCounter = 0 }
+        if imeInputType != 0 { imeInputType = 0 }
         if imeOptions != 0 { imeOptions = 0 }
         if imeActionId != 0 { imeActionId = 0 }
+        if !imeHintText.isEmpty { imeHintText = "" }
+        if !imeCompletions.isEmpty { imeCompletions = [] }
     }
 
     // MARK: - Internal Session Loop
@@ -416,9 +435,14 @@ public final class ATVRemoteClient {
         if let ime = message.remoteImeKeyInject {
             if let appInfo = ime.appInfo {
                 let newCounter = Int(appInfo.counter)
-                if imeCounter != newCounter { imeCounter = newCounter }
+                if imeCounter != newCounter {
+                    imeCounter = newCounter
+                    if !imeCompletions.isEmpty { imeCompletions = [] }
+                }
+                if imeInputType != appInfo.inputType { imeInputType = appInfo.inputType }
                 if imeOptions != appInfo.imeOptions { imeOptions = appInfo.imeOptions }
                 if imeActionId != appInfo.actionId { imeActionId = appInfo.actionId }
+                if imeHintText != appInfo.hintText { imeHintText = appInfo.hintText }
                 if !appInfo.appPackage.isEmpty && currentAppPackage != appInfo.appPackage {
                     currentAppPackage = appInfo.appPackage
                 }
@@ -434,8 +458,11 @@ public final class ATVRemoteClient {
             } else {
                 if fieldCounter != 0 { fieldCounter = 0 }
                 if !imeText.isEmpty { imeText = "" }
+                if imeInputType != 0 { imeInputType = 0 }
                 if imeOptions != 0 { imeOptions = 0 }
                 if imeActionId != 0 { imeActionId = 0 }
+                if !imeHintText.isEmpty { imeHintText = "" }
+                if !imeCompletions.isEmpty { imeCompletions = [] }
             }
         }
 
@@ -445,6 +472,7 @@ public final class ATVRemoteClient {
                 imeShowGeneration &+= 1
             } else {
                 if imeActive { imeActive = false }
+                if !imeCompletions.isEmpty { imeCompletions = [] }
             }
         }
 
@@ -453,6 +481,16 @@ public final class ATVRemoteClient {
             let newFieldCounter = Int(tf.counterField)
             if fieldCounter != newFieldCounter { fieldCounter = newFieldCounter }
             if imeText != tf.value { imeText = tf.value }
+        }
+
+        if let completionsMsg = message.remoteImeCompletions {
+            let msgCounter = Int(completionsMsg.counter)
+            if msgCounter == 0 || imeCounter == 0 || msgCounter == imeCounter {
+                let filtered = completionsMsg.completions.filter { !$0.displayText.isEmpty }
+                if imeCompletions != filtered {
+                    imeCompletions = filtered
+                }
+            }
         }
     }
 

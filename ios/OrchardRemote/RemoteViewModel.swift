@@ -60,6 +60,14 @@ final class RemoteViewModel {
     var isKeyboardPresented: Bool = false
     var keyboardText: String = ""
 
+    // Silent clipboard URL detection & one-tap TV link casting (Remote v2 AppLinkFeature)
+    var hasCastableClipboardURL: Bool = false
+    var statusToastMessage: String? = nil
+    @ObservationIgnored private var consumedClipboardChangeCount: Int = -1
+    @ObservationIgnored private var clipboardCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var statusToastTask: Task<Void, Never>?
+    @ObservationIgnored private var pasteboardObserver: NSObjectProtocol?
+
     // Floating Apple-style side volume HUD & ACK-driven single-flight volume sync
     var showVolumeHUD: Bool = false
     private(set) var volumeHUDStage: VolumeHUDStage = .initial
@@ -211,6 +219,15 @@ final class RemoteViewModel {
         if let profile = pairedProfile {
             connectUsingProfile(profile)
         }
+        pasteboardObserver = NotificationCenter.default.addObserver(
+            forName: UIPasteboard.changedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshClipboardCastHint()
+            }
+        }
         startStateObservation()
     }
 
@@ -224,6 +241,7 @@ final class RemoteViewModel {
             liveActivityCoordinator.refreshAuthorizationCache()
             syncHardwareVolumeState()
             reconnectAll()
+            refreshClipboardCastHint()
             reconcileObservedState()
         case .inactive, .background:
             isAppActive = false
@@ -454,6 +472,8 @@ final class RemoteViewModel {
         powerModeCanModify = nil
         lastSyncedPowerMode = nil
         isLiveActivityPinned = false
+        hasCastableClipboardURL = false
+        statusToastMessage = nil
         liveActivityCoordinator.endAll()
     }
 
@@ -463,6 +483,7 @@ final class RemoteViewModel {
         pairedProfile = profile
         settings.pairedProfile = profile
         connectUsingProfile(profile)
+        refreshClipboardCastHint()
     }
 
     private func connectUsingProfile(_ profile: PairedTVProfile) {
@@ -576,6 +597,14 @@ final class RemoteViewModel {
     /// Driven directly by Remote v2 `RemoteImeShowWindow` (`onWindowShown` / `onWindowHidden`).
     var isTVExpectingKeyboard: Bool {
         remoteClient.imeActive
+    }
+
+    var imeFieldTraits: RemoteImeFieldTraits {
+        remoteClient.imeFieldTraits
+    }
+
+    var imeCompletions: [RemoteImeCompletion] {
+        remoteClient.imeCompletions
     }
 
     func selectTap() {
@@ -701,6 +730,149 @@ final class RemoteViewModel {
         lastSyncedTVText = text
         Task {
             try? await remoteClient.submitText(text)
+        }
+    }
+
+    func selectImeCompletion(_ completion: RemoteImeCompletion) {
+        let committed = completion.commitText
+        guard !committed.isEmpty else { return }
+        applyRemoteTextToLocalField(committed)
+        sendTextToTV(committed)
+        dismissKeyboard(closeTVInput: false)
+    }
+
+    // MARK: - AppLink Casting (Remote v2 Field 90) & Incoming URLs
+
+    /// Silently checks whether the clipboard contains a web URL without triggering iOS's Paste permission banner.
+    func refreshClipboardCastHint() {
+        guard pairedProfile?.isRemotePaired == true else {
+            if hasCastableClipboardURL { hasCastableClipboardURL = false }
+            return
+        }
+        let changeCount = UIPasteboard.general.changeCount
+        if changeCount == consumedClipboardChangeCount {
+            if hasCastableClipboardURL { hasCastableClipboardURL = false }
+            return
+        }
+        clipboardCheckTask?.cancel()
+        clipboardCheckTask = Task { @MainActor [weak self] in
+            let patterns = try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL, \.links])
+            let hasWebURL = patterns?.isEmpty == false
+            guard !Task.isCancelled, let self else { return }
+            guard UIPasteboard.general.changeCount == changeCount,
+                  changeCount != self.consumedClipboardChangeCount else { return }
+            if self.hasCastableClipboardURL != hasWebURL {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    self.hasCastableClipboardURL = hasWebURL
+                }
+            }
+        }
+    }
+
+    func dismissClipboardCastHint() {
+        consumedClipboardChangeCount = UIPasteboard.general.changeCount
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+            hasCastableClipboardURL = false
+        }
+    }
+
+    func castClipboardLink() {
+        consumedClipboardChangeCount = UIPasteboard.general.changeCount
+        if hasCastableClipboardURL {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                hasCastableClipboardURL = false
+            }
+        }
+        guard let raw = UIPasteboard.general.string,
+              let extracted = TVAppLinkExtractor.extract(from: raw) else {
+            HapticsEngine.shared.error()
+            showStatusToast(String(localized: "No link found in clipboard"))
+            return
+        }
+        castAppLink(extracted)
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "orchardremote" else { return }
+        let host = url.host?.lowercased() ?? ""
+        if host == "pair" {
+            Task { await handleScannedPairingQR(url.absoluteString) }
+            return
+        }
+        if host == "cast" {
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let raw = items.first(where: { $0.name == "url" })?.value
+                ?? items.first(where: { $0.name == "text" })?.value
+                ?? ""
+            guard let extracted = TVAppLinkExtractor.extract(from: raw) else {
+                HapticsEngine.shared.error()
+                showStatusToast(String(localized: "Invalid TV link"))
+                return
+            }
+            castAppLink(extracted)
+        }
+    }
+
+    func castAppLink(_ link: ExtractedTVAppLink) {
+        guard let profile = pairedProfile, profile.isRemotePaired else {
+            HapticsEngine.shared.error()
+            showStatusToast(String(localized: "Pair TV Remote first"))
+            isDeviceSheetPresented = true
+            return
+        }
+        if isAppPopoverPresented {
+            withAnimation(.spring(response: 0.2, dampingFraction: 0.86)) {
+                isAppPopoverPresented = false
+            }
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.remoteClient.connectionState == .disconnected {
+                if let identity = try? await self.ensureIdentityAsync() {
+                    self.remoteClient.connect(host: profile.host, port: profile.remotePort, identity: identity)
+                }
+            }
+            if !self.remoteClient.isPoweredOn && self.isRemoteConnected {
+                try? await self.remoteClient.sendWake()
+                try? await Task.sleep(nanoseconds: 350_000_000)
+            }
+            do {
+                try await self.remoteClient.sendAppLink(link.urlString)
+                HapticsEngine.shared.success()
+                self.showStatusToast(self.castSuccessLabel(for: link))
+            } catch {
+                HapticsEngine.shared.error()
+                self.showStatusToast(String(localized: "Failed to send link to TV"))
+            }
+        }
+    }
+
+    private func castSuccessLabel(for link: ExtractedTVAppLink) -> String {
+        let source: String = switch link.kind {
+        case .youtube: "YouTube"
+        case .bilibili: "Bilibili"
+        case .bilibiliLive: String(localized: "Bilibili Live")
+        case .huya: String(localized: "Huya")
+        case .douyu: String(localized: "Douyu")
+        case .douyin: String(localized: "Douyin")
+        case .pureLive: "PureLive"
+        case .plezy: "Plezy"
+        case .web: link.displayHost.isEmpty ? String(localized: "Link") : link.displayHost
+        }
+        return String(localized: "Sent \(source) to TV")
+    }
+
+    private func showStatusToast(_ message: String) {
+        statusToastTask?.cancel()
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+            statusToastMessage = message
+        }
+        statusToastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.easeOut(duration: 0.22)) {
+                self.statusToastMessage = nil
+            }
         }
     }
 

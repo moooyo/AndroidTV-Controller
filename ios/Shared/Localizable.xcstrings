@@ -1,9 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "-%@" : {
-      "shouldTranslate" : false
-    },
     "%llds" : {
       "localizations" : {
         "zh-Hans" : {
@@ -23,6 +20,9 @@
           }
         }
       }
+    },
+    "-%@" : {
+      "shouldTranslate" : false
     },
     "6-digit code" : {
       "localizations" : {
@@ -50,6 +50,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回"
+          }
+        }
+      }
+    },
+    "Bilibili Live" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "哔哩哔哩直播"
           }
         }
       }
@@ -90,6 +100,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要相机权限才能扫描电视配对二维码。"
+          }
+        }
+      }
+    },
+    "Cast Clipboard Link" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投屏剪贴板链接"
+          }
+        }
+      }
+    },
+    "Cast Link" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投屏链接"
           }
         }
       }
@@ -224,6 +254,16 @@
         }
       }
     },
+    "Dismiss link banner" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭链接提示"
+          }
+        }
+      }
+    },
     "Done" : {
       "localizations" : {
         "zh-Hans" : {
@@ -234,12 +274,22 @@
         }
       }
     },
-    "e.g. A1B2C3" : {
+    "Douyin" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "例如 A1B2C3"
+            "value" : "抖音"
+          }
+        }
+      }
+    },
+    "Douyu" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "斗鱼"
           }
         }
       }
@@ -260,6 +310,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "输入电视上显示的 6 位数字配对码"
+          }
+        }
+      }
+    },
+    "Failed to send link to TV" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送链接到电视失败"
           }
         }
       }
@@ -304,12 +364,32 @@
         }
       }
     },
+    "Huya" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虎牙"
+          }
+        }
+      }
+    },
     "IP Address" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "IP 地址"
+          }
+        }
+      }
+    },
+    "Invalid TV link" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无效的电视链接"
           }
         }
       }
@@ -334,6 +414,16 @@
         }
       }
     },
+    "LIVE" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直播"
+          }
+        }
+      }
+    },
     "Launch AndroidTV Remote to control your Android TV." : {
       "localizations" : {
         "zh-Hans" : {
@@ -344,12 +434,12 @@
         }
       }
     },
-    "LIVE" : {
+    "Link" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直播"
+            "value" : "链接"
           }
         }
       }
@@ -464,6 +554,16 @@
         }
       }
     },
+    "No link found in clipboard" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板中没有可用链接"
+          }
+        }
+      }
+    },
     "Now Playing" : {
       "localizations" : {
         "zh-Hans" : {
@@ -554,6 +654,16 @@
         }
       }
     },
+    "Pair TV Remote first" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先配对电视遥控"
+          }
+        }
+      }
+    },
     "Play or Pause" : {
       "localizations" : {
         "zh-Hans" : {
@@ -624,22 +734,22 @@
         }
       }
     },
-    "Press and hold to sleep box only, tap to wake" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按住仅休眠盒子，轻点唤醒"
-          }
-        }
-      }
-    },
     "Press and hold to sleep TV via CEC, tap to wake" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "按住通过 CEC 休眠电视，轻点唤醒"
+          }
+        }
+      }
+    },
+    "Press and hold to sleep box only, tap to wake" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住仅休眠盒子，轻点唤醒"
           }
         }
       }
@@ -714,22 +824,22 @@
         }
       }
     },
-    "Scan the QR code shown in Tx5Companion on TV" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "扫描电视上 Tx5Companion 显示的二维码"
-          }
-        }
-      }
-    },
     "Scan TV QR Code" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "扫描电视二维码"
+          }
+        }
+      }
+    },
+    "Scan the QR code shown in Tx5Companion on TV" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "扫描电视上 Tx5Companion 显示的二维码"
           }
         }
       }
@@ -784,6 +894,16 @@
         }
       }
     },
+    "Sent %@ to TV" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已投屏到电视 · %@"
+          }
+        }
+      }
+    },
     "Side Volume Buttons" : {
       "localizations" : {
         "zh-Hans" : {
@@ -824,6 +944,16 @@
         }
       }
     },
+    "Submit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提交"
+          }
+        }
+      }
+    },
     "Subtitles and Captions" : {
       "localizations" : {
         "zh-Hans" : {
@@ -850,6 +980,66 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在同步电视应用…"
+          }
+        }
+      }
+    },
+    "TV (CEC)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视 (CEC)"
+          }
+        }
+      }
+    },
+    "TV Mute" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视静音"
+          }
+        }
+      }
+    },
+    "TV Play/Pause" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视播放/暂停"
+          }
+        }
+      }
+    },
+    "TV Remote" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视遥控器"
+          }
+        }
+      }
+    },
+    "TV Volume +" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视音量 +"
+          }
+        }
+      }
+    },
+    "TV Volume -" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视音量 -"
           }
         }
       }
@@ -924,66 +1114,6 @@
         }
       }
     },
-    "TV (CEC)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电视 (CEC)"
-          }
-        }
-      }
-    },
-    "TV Mute" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电视静音"
-          }
-        }
-      }
-    },
-    "TV Play/Pause" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电视播放/暂停"
-          }
-        }
-      }
-    },
-    "TV Remote" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电视遥控器"
-          }
-        }
-      }
-    },
-    "TV Volume -" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电视音量 -"
-          }
-        }
-      }
-    },
-    "TV Volume +" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电视音量 +"
-          }
-        }
-      }
-    },
     "Type on TV" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1044,6 +1174,16 @@
         }
       }
     },
+    "Vol +" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音量 +"
+          }
+        }
+      }
+    },
     "Vol -" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1054,12 +1194,12 @@
         }
       }
     },
-    "Vol +" : {
+    "e.g. A1B2C3" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "音量 +"
+            "value" : "例如 A1B2C3"
           }
         }
       }
