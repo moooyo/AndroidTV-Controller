@@ -4,6 +4,13 @@ import Foundation
 import SwiftUI
 import UIKit
 
+struct PlaybackSurfaceFlags: Equatable, Sendable {
+    var isPlayingMedia: Bool = false
+    var isLive: Bool = false
+    var canSkipPrevious: Bool = false
+    var canSkipNext: Bool = false
+}
+
 @MainActor
 @Observable
 final class RemoteViewModel {
@@ -143,8 +150,14 @@ final class RemoteViewModel {
         discovery.devices
     }
 
+    // Coarse playback flags decoupled from high-frequency position/buffer updates so ContentView
+    // and TouchpadView do not re-evaluate on every WebSocket now_playing frame.
+    private(set) var playbackSurfaceFlags = PlaybackSurfaceFlags()
+
     #if DEBUG
-    var debugNowPlayingOverride: NowPlayingState?
+    var debugNowPlayingOverride: NowPlayingState? {
+        didSet { updatePlaybackSurfaceFlags(from: nowPlaying) }
+    }
     var debugAppsOverride: [TVAppItem]?
     var debugVolumeMaxOverride: Int?
 
@@ -190,7 +203,19 @@ final class RemoteViewModel {
     }
 
     var isPlayingMedia: Bool {
-        nowPlaying.tier == .session || nowPlaying.tier == .audioFallback
+        playbackSurfaceFlags.isPlayingMedia
+    }
+
+    private func updatePlaybackSurfaceFlags(from state: NowPlayingState) {
+        let next = PlaybackSurfaceFlags(
+            isPlayingMedia: state.tier == .session || state.tier == .audioFallback,
+            isLive: state.isLive,
+            canSkipPrevious: state.canSkipPrevious,
+            canSkipNext: state.canSkipNext
+        )
+        if playbackSurfaceFlags != next {
+            playbackSurfaceFlags = next
+        }
     }
 
     var isRemoteConnected: Bool {
@@ -1663,6 +1688,7 @@ final class RemoteViewModel {
         _ = pairedProfile
         _ = companionClient?.connectionState
         let np = nowPlaying
+        updatePlaybackSurfaceFlags(from: np)
         let audio = audioOutput
         _ = remoteClient.imeActive
         let currentImeGen = remoteClient.imeShowGeneration

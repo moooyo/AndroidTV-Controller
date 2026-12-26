@@ -132,15 +132,27 @@ class MainActivity : Activity() {
     override fun onStop() {
         uiScope?.cancel()
         uiScope = null
+        releaseQrBitmap()
         super.onStop()
+        // CompanionService stays alive in the foreground service; finish the pairing UI when
+        // backgrounded so Android releases its 7MB EGL/GL hardware-accelerated surface immediately.
+        if (!isChangingConfigurations && !isFinishing) {
+            finish()
+        }
     }
 
     override fun onDestroy() {
-        qrImageView.setImageBitmap(null)
+        releaseQrBitmap()
+        super.onDestroy()
+    }
+
+    private fun releaseQrBitmap() {
+        if (::qrImageView.isInitialized) {
+            qrImageView.setImageBitmap(null)
+        }
         renderedQrBitmap?.recycle()
         renderedQrBitmap = null
         renderedQrUri = null
-        super.onDestroy()
     }
 
     private fun buildContentView(): View {
