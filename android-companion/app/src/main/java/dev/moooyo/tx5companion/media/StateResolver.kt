@@ -111,28 +111,21 @@ object StateResolver {
     ): SessionSnapshot? {
         if (sessions.isEmpty()) return null
 
-        // 1. Prefer actively playing/buffering session (matching foreground first if multiple)
-        val activeSessions = sessions.filter {
+        val candidateSessions = if (foregroundPackage != null) {
+            if (isIdleLauncher(foregroundPackage)) return null
+            sessions.filter { it.packageName == foregroundPackage }
+        } else {
+            sessions
+        }
+        if (candidateSessions.isEmpty()) return null
+
+        // 1. Prefer actively playing/buffering session belonging to the foreground app
+        candidateSessions.firstOrNull {
             it.playbackState == PlaybackStatus.PLAYING || it.playbackState == PlaybackStatus.BUFFERING
-        }
-        if (activeSessions.isNotEmpty()) {
-            return activeSessions.firstOrNull { it.packageName == foregroundPackage }
-                ?: activeSessions.first()
-        }
+        }?.let { return it }
 
-        // 2. Otherwise prefer a paused session matching the foreground app
-        val pausedSessions = sessions.filter { it.playbackState == PlaybackStatus.PAUSED }
-        if (pausedSessions.isNotEmpty()) {
-            if (foregroundPackage != null) {
-                val fgPaused = pausedSessions.firstOrNull { it.packageName == foregroundPackage }
-                if (fgPaused != null) return fgPaused
-            }
-            if (!isIdleLauncher(foregroundPackage)) {
-                return pausedSessions.first()
-            }
-        }
-
-        return null
+        // 2. Otherwise return a paused session belonging to the foreground app
+        return candidateSessions.firstOrNull { it.playbackState == PlaybackStatus.PAUSED }
     }
 
     fun extrapolatePositionMs(
@@ -205,7 +198,11 @@ object StateResolver {
         }
 
         val isForegroundIdle = isIdleLauncher(foregroundPackage) || foregroundPackage == selfPackageName
-        if (audioPlaybackActive && !isForegroundIdle) {
+        val hasBackgroundActiveSession = foregroundPackage != null && sessions.any {
+            it.packageName != foregroundPackage &&
+                (it.playbackState == PlaybackStatus.PLAYING || it.playbackState == PlaybackStatus.BUFFERING)
+        }
+        if (audioPlaybackActive && !isForegroundIdle && !hasBackgroundActiveSession) {
             val resolvedTitle = if (TitleExtractor.supportsFallbackTitle(foregroundPackage)) {
                 fallbackTitle
             } else {

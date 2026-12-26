@@ -136,6 +136,57 @@ class StateResolverTest {
     }
 
     @Test
+    fun backgroundPausedSessionIsSuppressedWhenSwitchedToAnotherApp() {
+        val state = StateResolver.resolve(
+            sessions = listOf(youtubeSession(status = PlaybackStatus.PAUSED)),
+            audioPlaybackActive = false,
+            foregroundPackage = "com.edde746.plezy",
+            foregroundAppName = "Plezy",
+            fallbackTitle = null,
+            nowWallMs = 2_100L,
+            nowElapsedMs = 111_000L
+        )
+
+        assertEquals(NowPlayingState.TIER_IDLE, state.tier)
+        assertFalse(state.isPlaying)
+        assertNull(state.title)
+    }
+
+    @Test
+    fun backgroundPlayingSessionIsSuppressedWithoutAudioFallbackWhenSwitchedToAnotherApp() {
+        val state = StateResolver.resolve(
+            sessions = listOf(youtubeSession(status = PlaybackStatus.PLAYING)),
+            audioPlaybackActive = true,
+            foregroundPackage = "com.edde746.plezy",
+            foregroundAppName = "Plezy",
+            fallbackTitle = null,
+            nowWallMs = 2_200L,
+            nowElapsedMs = 112_000L
+        )
+
+        assertEquals(NowPlayingState.TIER_IDLE, state.tier)
+        assertFalse(state.isPlaying)
+        assertNull(state.title)
+    }
+
+    @Test
+    fun backgroundPlayingSessionCollapsesToIdleOnLauncherHome() {
+        val state = StateResolver.resolve(
+            sessions = listOf(youtubeSession(status = PlaybackStatus.PLAYING)),
+            audioPlaybackActive = true,
+            foregroundPackage = "app.orchard.tv",
+            foregroundAppName = "Orchard Launcher",
+            fallbackTitle = null,
+            nowWallMs = 2_300L,
+            nowElapsedMs = 113_000L
+        )
+
+        assertEquals(NowPlayingState.TIER_IDLE, state.tier)
+        assertFalse(state.isPlaying)
+        assertNull(state.title)
+    }
+
+    @Test
     fun bvAudioWithoutMediaSessionResolvesToAudioFallback() {
         val state = StateResolver.resolve(
             sessions = emptyList(),

@@ -446,7 +446,7 @@ class MediaStateMonitor(
         val snapshots = if (primaryTracked != null) {
             listOf(toSessionSnapshot(primaryTracked, includeHeavyMetadata = true))
         } else {
-            emptyList()
+            lightweightPairs.map { it.second }
         }
 
         val foregroundAppName = foregroundPkg?.let { resolveAppLabel(it) }
