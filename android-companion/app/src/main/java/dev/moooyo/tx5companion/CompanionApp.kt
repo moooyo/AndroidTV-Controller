@@ -80,7 +80,7 @@ class CompanionApp : Application() {
         cecPowerManager = CecPowerManager(this)
         bluetoothAudioManager = BluetoothAudioManager(
             context = this,
-            activeMediaPackageProvider = { mediaStateMonitor.stateFlow.value.packageName },
+            mediaStateFlow = mediaStateMonitor.stateFlow,
             accessibilityEnabledProvider = { isAccessibilityEnabled() }
         )
     }

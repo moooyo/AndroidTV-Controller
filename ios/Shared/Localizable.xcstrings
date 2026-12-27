@@ -104,6 +104,16 @@
         }
       }
     },
+    "Auto-Reconnect on Play & Wake" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "唤醒与起播自动回连"
+          }
+        }
+      }
+    },
     "Auto-cast to %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -460,6 +470,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "断开"
+          }
+        }
+      }
+    },
+    "Disconnect on TV Sleep" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视休眠自动断开释放"
           }
         }
       }
@@ -1034,6 +1054,26 @@
         }
       }
     },
+    "Preferred" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "优先音箱"
+          }
+        }
+      }
+    },
+    "Preferred speaker" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前优先音箱"
+          }
+        }
+      }
+    },
     "Press and hold to sleep TV via CEC, tap to wake" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1120,6 +1160,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在重新连接…"
+          }
+        }
+      }
+    },
+    "Reconnects %@ when TV wakes or starts playing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电视唤醒或开始播放时自动连回 %@"
+          }
+        }
+      }
+    },
+    "Releases %@ for phone or Mac when putting TV to sleep" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "休眠电视时先断开 %@，释放给手机或电脑"
           }
         }
       }
@@ -1220,6 +1280,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已投屏到 %@"
+          }
+        }
+      }
+    },
+    "Set as preferred speaker" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设为优先音箱"
           }
         }
       }

@@ -146,6 +146,10 @@ struct CompanionModelTests {
             "permissionGranted": true,
             "accessibilityEnabled": true,
             "muteOnDisconnect": true,
+            "preferredDeviceAddress": "AA:BB:CC:DD:EE:FF",
+            "preferredDeviceName": "AirPods Pro",
+            "autoReconnectEnabled": true,
+            "autoDisconnectOnSleep": true,
             "devices": [
               {
                 "address": "AA:BB:CC:DD:EE:FF",
@@ -169,6 +173,9 @@ struct CompanionModelTests {
         #expect(audioState.activeRoute == .bluetooth)
         #expect(audioState.activeDeviceName == "AirPods Pro")
         #expect(audioState.activeDeviceBattery == 85)
+        #expect(audioState.preferredDeviceName == "AirPods Pro")
+        #expect(audioState.autoReconnectEnabled == true)
+        #expect(audioState.autoDisconnectOnSleep == true)
         #expect(audioState.devices.count == 1)
         #expect(audioState.lastDisconnectAutoMuted == true)
 

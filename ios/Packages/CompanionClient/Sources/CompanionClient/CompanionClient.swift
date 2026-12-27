@@ -354,13 +354,17 @@ public final class CompanionClient {
         _ action: CompanionAudioOutputAction,
         address: String? = nil,
         deviceName: String? = nil,
-        muteOnDisconnect: Bool? = nil
+        muteOnDisconnect: Bool? = nil,
+        autoReconnectEnabled: Bool? = nil,
+        autoDisconnectOnSleep: Bool? = nil
     ) async throws -> AudioOutputActionResponse {
         struct Payload: Encodable {
             let action: CompanionAudioOutputAction
             let address: String?
             let deviceName: String?
             let muteOnDisconnect: Bool?
+            let autoReconnectEnabled: Bool?
+            let autoDisconnectOnSleep: Bool?
         }
         let resp: AudioOutputActionResponse = try await sendHTTP(
             method: "POST",
@@ -369,7 +373,9 @@ public final class CompanionClient {
                 action: action,
                 address: address,
                 deviceName: deviceName,
-                muteOnDisconnect: muteOnDisconnect
+                muteOnDisconnect: muteOnDisconnect,
+                autoReconnectEnabled: autoReconnectEnabled,
+                autoDisconnectOnSleep: autoDisconnectOnSleep
             ),
             requiresAuth: true
         )

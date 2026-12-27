@@ -383,6 +383,10 @@ public struct AudioOutputState: Codable, Sendable, Equatable {
     public let permissionGranted: Bool
     public let accessibilityEnabled: Bool
     public let muteOnDisconnect: Bool
+    public let preferredDeviceAddress: String?
+    public let preferredDeviceName: String?
+    public let autoReconnectEnabled: Bool
+    public let autoDisconnectOnSleep: Bool
     public let devices: [BluetoothAudioDevice]
     public let lastDisconnectDeviceName: String?
     public let lastDisconnectAutoMuted: Bool
@@ -399,6 +403,10 @@ public struct AudioOutputState: Codable, Sendable, Equatable {
         permissionGranted: Bool = false,
         accessibilityEnabled: Bool = false,
         muteOnDisconnect: Bool = true,
+        preferredDeviceAddress: String? = nil,
+        preferredDeviceName: String? = nil,
+        autoReconnectEnabled: Bool = true,
+        autoDisconnectOnSleep: Bool = true,
         devices: [BluetoothAudioDevice] = [],
         lastDisconnectDeviceName: String? = nil,
         lastDisconnectAutoMuted: Bool = false,
@@ -412,6 +420,10 @@ public struct AudioOutputState: Codable, Sendable, Equatable {
         self.permissionGranted = permissionGranted
         self.accessibilityEnabled = accessibilityEnabled
         self.muteOnDisconnect = muteOnDisconnect
+        self.preferredDeviceAddress = preferredDeviceAddress
+        self.preferredDeviceName = preferredDeviceName
+        self.autoReconnectEnabled = autoReconnectEnabled
+        self.autoDisconnectOnSleep = autoDisconnectOnSleep
         self.devices = devices
         self.lastDisconnectDeviceName = lastDisconnectDeviceName
         self.lastDisconnectAutoMuted = lastDisconnectAutoMuted
@@ -427,6 +439,10 @@ public struct AudioOutputState: Codable, Sendable, Equatable {
         case permissionGranted
         case accessibilityEnabled
         case muteOnDisconnect
+        case preferredDeviceAddress
+        case preferredDeviceName
+        case autoReconnectEnabled
+        case autoDisconnectOnSleep
         case devices
         case lastDisconnectDeviceName
         case lastDisconnectAutoMuted
@@ -443,6 +459,10 @@ public struct AudioOutputState: Codable, Sendable, Equatable {
         self.permissionGranted = try c.decodeIfPresent(Bool.self, forKey: .permissionGranted) ?? false
         self.accessibilityEnabled = try c.decodeIfPresent(Bool.self, forKey: .accessibilityEnabled) ?? false
         self.muteOnDisconnect = try c.decodeIfPresent(Bool.self, forKey: .muteOnDisconnect) ?? true
+        self.preferredDeviceAddress = try c.decodeIfPresent(String.self, forKey: .preferredDeviceAddress)
+        self.preferredDeviceName = try c.decodeIfPresent(String.self, forKey: .preferredDeviceName)
+        self.autoReconnectEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoReconnectEnabled) ?? true
+        self.autoDisconnectOnSleep = try c.decodeIfPresent(Bool.self, forKey: .autoDisconnectOnSleep) ?? true
         self.devices = try c.decodeIfPresent([BluetoothAudioDevice].self, forKey: .devices) ?? []
         self.lastDisconnectDeviceName = try c.decodeIfPresent(String.self, forKey: .lastDisconnectDeviceName)
         self.lastDisconnectAutoMuted = try c.decodeIfPresent(Bool.self, forKey: .lastDisconnectAutoMuted) ?? false
@@ -458,6 +478,9 @@ public enum CompanionAudioOutputAction: String, Codable, Sendable, Equatable {
     case disconnect = "disconnect"
     case switchHdmi = "switch_hdmi"
     case setNightGuard = "set_night_guard"
+    case setPreferred = "set_preferred"
+    case setAutoPolicy = "set_auto_policy"
+    case prepareSleepDisconnect = "prepare_sleep_disconnect"
 }
 
 public struct AudioOutputActionResponse: Codable, Sendable, Equatable {

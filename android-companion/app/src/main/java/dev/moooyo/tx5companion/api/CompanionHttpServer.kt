@@ -328,7 +328,9 @@ class CompanionHttpServer(
                         action = req.action,
                         address = req.address,
                         deviceName = req.deviceName,
-                        muteOnDisconnectFlag = req.muteOnDisconnect
+                        muteOnDisconnectFlag = req.muteOnDisconnect,
+                        autoReconnectFlag = req.autoReconnectEnabled,
+                        autoDisconnectOnSleepFlag = req.autoDisconnectOnSleep
                     )
                     call.respond(resp)
                 }
