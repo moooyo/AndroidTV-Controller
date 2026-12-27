@@ -436,6 +436,7 @@ private struct MediaInfoOverlayHost: View {
                     onSkipPrevious: viewModel.skipPrevious,
                     onSkipNext: viewModel.skipNext,
                     onSkipQueueItem: viewModel.skipToQueueItem,
+                    onCustomAction: viewModel.sendMediaCustomAction,
                     onDismiss: {
                         withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
                             viewModel.isMediaInfoPresented = false

@@ -1,5 +1,6 @@
 package dev.moooyo.tx5companion.media
 
+import dev.moooyo.tx5companion.api.MediaCustomAction
 import dev.moooyo.tx5companion.api.MediaQueueItem
 import dev.moooyo.tx5companion.api.NowPlayingState
 
@@ -21,6 +22,7 @@ data class SessionSnapshot(
     val canSkipPrevious: Boolean,
     val canSetPlaybackSpeed: Boolean = false,
     val queue: List<MediaQueueItem> = emptyList(),
+    val customActions: List<MediaCustomAction> = emptyList(),
     val liveCandidateSinceElapsedMs: Long = 0L,
     val isLiveConfirmed: Boolean = false
 )
@@ -40,6 +42,7 @@ enum class PlaybackStatus {
 object StateResolver {
 
     const val MAX_QUEUE_ITEMS: Int = 12
+    const val MAX_CUSTOM_ACTIONS: Int = 6
     const val POSITION_DRIFT_TOLERANCE_MS: Long = 1_500L
     const val PAUSED_POSITION_TOLERANCE_MS: Long = 500L
     const val BUFFERED_POSITION_TOLERANCE_MS: Long = 2_000L
@@ -66,7 +69,8 @@ object StateResolver {
             previous.canSkipNext != next.canSkipNext ||
             previous.canSkipPrevious != next.canSkipPrevious ||
             previous.canSetPlaybackSpeed != next.canSetPlaybackSpeed ||
-            previous.queue != next.queue
+            previous.queue != next.queue ||
+            previous.customActions != next.customActions
         ) {
             return false
         }
@@ -201,6 +205,7 @@ object StateResolver {
                 canSkipPrevious = primarySession.canSkipPrevious,
                 canSetPlaybackSpeed = primarySession.canSetPlaybackSpeed,
                 queue = primarySession.queue.take(MAX_QUEUE_ITEMS),
+                customActions = primarySession.customActions.take(MAX_CUSTOM_ACTIONS),
                 timestampMs = nowWallMs
             )
         }

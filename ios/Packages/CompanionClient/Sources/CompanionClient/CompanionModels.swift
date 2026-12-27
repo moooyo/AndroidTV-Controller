@@ -22,6 +22,31 @@ public struct MediaQueueItem: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public struct MediaCustomAction: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let active: Bool
+
+    public init(id: String, label: String, active: Bool = false) {
+        self.id = id
+        self.label = label
+        self.active = active
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case label
+        case active
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? false
+    }
+}
+
 public struct NowPlayingState: Codable, Sendable, Equatable {
     public var tier: NowPlayingTier
     public var packageName: String?
@@ -41,6 +66,7 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
     public var canSkipPrevious: Bool
     public var canSetPlaybackSpeed: Bool
     public var queue: [MediaQueueItem]
+    public var customActions: [MediaCustomAction]
     public var timestampMs: Int64
 
     public static let idle = NowPlayingState(
@@ -62,6 +88,7 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         canSkipPrevious: false,
         canSetPlaybackSpeed: false,
         queue: [],
+        customActions: [],
         timestampMs: 0
     )
 
@@ -84,6 +111,7 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         canSkipPrevious: Bool = false,
         canSetPlaybackSpeed: Bool = false,
         queue: [MediaQueueItem] = [],
+        customActions: [MediaCustomAction] = [],
         timestampMs: Int64 = 0
     ) {
         self.tier = tier
@@ -104,6 +132,7 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         self.canSkipPrevious = canSkipPrevious
         self.canSetPlaybackSpeed = canSetPlaybackSpeed
         self.queue = queue
+        self.customActions = customActions
         self.timestampMs = timestampMs
     }
 
@@ -126,6 +155,7 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         case canSkipPrevious
         case canSetPlaybackSpeed
         case queue
+        case customActions
         case timestampMs
     }
 
@@ -149,6 +179,7 @@ public struct NowPlayingState: Codable, Sendable, Equatable {
         self.canSkipPrevious = try c.decodeIfPresent(Bool.self, forKey: .canSkipPrevious) ?? false
         self.canSetPlaybackSpeed = try c.decodeIfPresent(Bool.self, forKey: .canSetPlaybackSpeed) ?? false
         self.queue = try c.decodeIfPresent([MediaQueueItem].self, forKey: .queue) ?? []
+        self.customActions = try c.decodeIfPresent([MediaCustomAction].self, forKey: .customActions) ?? []
         self.timestampMs = try c.decodeIfPresent(Int64.self, forKey: .timestampMs) ?? 0
     }
 }
@@ -511,6 +542,7 @@ public enum CompanionClientCommand: Sendable, Equatable, Encodable {
     case mediaAction(CompanionMediaAction)
     case setSpeed(speed: Double)
     case skipQueueItem(queueId: Int64)
+    case customAction(action: String)
     case launchApp(packageName: String)
     case setVolume(volume: Int, showUi: Bool = true)
     case ping
@@ -545,6 +577,9 @@ public enum CompanionClientCommand: Sendable, Equatable, Encodable {
         case .skipQueueItem(let queueId):
             try c.encode("skip_queue_item", forKey: .type)
             try c.encode(queueId, forKey: .queueId)
+        case .customAction(let action):
+            try c.encode("custom_action", forKey: .type)
+            try c.encode(action, forKey: .action)
         case .launchApp(let packageName):
             try c.encode("launch_app", forKey: .type)
             try c.encode(packageName, forKey: .packageName)

@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import dev.moooyo.tx5companion.accessibility.AccessibilitySignals
+import dev.moooyo.tx5companion.api.MediaCustomAction
 import dev.moooyo.tx5companion.api.MediaQueueItem
 import dev.moooyo.tx5companion.api.NowPlayingState
 import dev.moooyo.tx5companion.api.VolumeStatusResponse
@@ -284,6 +285,17 @@ class MediaStateMonitor(
         if (!canSkip && !hasQueueItem) return false
 
         tracked.controller.transportControls.skipToQueueItem(queueId)
+        return true
+    }
+
+    fun sendCustomAction(action: String): Boolean {
+        val trimmed = action.trim()
+        if (trimmed.isEmpty()) return false
+        val tracked = findPrimaryTracked() ?: return false
+        val available = tracked.playbackState?.customActions.orEmpty()
+        if (available.none { it.action == trimmed }) return false
+
+        tracked.controller.transportControls.sendCustomAction(trimmed, null)
         return true
     }
 
@@ -593,6 +605,11 @@ class MediaStateMonitor(
         } else {
             emptyList()
         }
+        val customActions = if (includeHeavyMetadata) {
+            extractCustomActions(state)
+        } else {
+            emptyList()
+        }
 
         return SessionSnapshot(
             packageName = pkg,
@@ -611,7 +628,8 @@ class MediaStateMonitor(
             canSkipNext = canSkipNext,
             canSkipPrevious = canSkipPrevious,
             canSetPlaybackSpeed = canSetPlaybackSpeed,
-            queue = upcomingQueue
+            queue = upcomingQueue,
+            customActions = customActions
         )
     }
 
@@ -681,6 +699,22 @@ class MediaStateMonitor(
                     subtitle = subtitle
                 )
             )
+        }
+        return items
+    }
+
+    private fun extractCustomActions(state: PlaybackState?): List<MediaCustomAction> {
+        val raw = state?.customActions
+        if (raw.isNullOrEmpty()) return emptyList()
+
+        val items = ArrayList<MediaCustomAction>(StateResolver.MAX_CUSTOM_ACTIONS)
+        for (entry in raw) {
+            if (items.size >= StateResolver.MAX_CUSTOM_ACTIONS) break
+            val id = entry.action?.trim().orEmpty()
+            val label = entry.name?.toString()?.trim().orEmpty()
+            if (id.isEmpty() || label.isEmpty()) continue
+            val active = entry.extras?.getBoolean("active", false) ?: false
+            items.add(MediaCustomAction(id = id, label = label, active = active))
         }
         return items
     }

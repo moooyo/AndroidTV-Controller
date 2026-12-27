@@ -1465,6 +1465,11 @@ final class RemoteViewModel {
         Task { _ = try? await companion.fastSkipToQueueItem(queueId) }
     }
 
+    func sendMediaCustomAction(_ action: String) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        Task { _ = try? await companion.fastSendCustomAction(action) }
+    }
+
     // MARK: - App Launcher Popover (Design 2)
 
     func toggleAppPopover() {

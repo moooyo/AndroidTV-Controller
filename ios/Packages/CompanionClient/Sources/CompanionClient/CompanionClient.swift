@@ -275,6 +275,16 @@ public final class CompanionClient {
         )
     }
 
+    public func sendCustomAction(_ action: String) async throws -> CompanionActionResponse {
+        struct Payload: Encodable { let action: String }
+        return try await sendHTTP(
+            method: "POST",
+            path: "/api/media/custom-action",
+            body: Payload(action: action),
+            requiresAuth: true
+        )
+    }
+
     public func fetchVolume() async throws -> VolumeStatusResponse {
         try await sendHTTP(method: "GET", path: "/api/system/volume", requiresAuth: true)
     }
@@ -395,6 +405,8 @@ public final class CompanionClient {
             return try await setPlaybackSpeed(speed)
         case .skipQueueItem(let queueId):
             return try await skipToQueueItem(queueId)
+        case .customAction(let action):
+            return try await sendCustomAction(action)
         case .launchApp(let packageName):
             return try await launchApp(packageName: packageName)
         case .setVolume(let volume, let showUi):
@@ -431,6 +443,11 @@ public final class CompanionClient {
     @discardableResult
     public func fastSkipToQueueItem(_ queueId: Int64) async throws -> CompanionActionResponse {
         try await sendCommandWithFallback(.skipQueueItem(queueId: queueId))
+    }
+
+    @discardableResult
+    public func fastSendCustomAction(_ action: String) async throws -> CompanionActionResponse {
+        try await sendCommandWithFallback(.customAction(action: action))
     }
 
     public func fastLaunchApp(packageName: String) async throws {

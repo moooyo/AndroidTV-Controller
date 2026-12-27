@@ -12,6 +12,7 @@ struct MediaInfoSheetView: View {
     let onSkipPrevious: () -> Void
     let onSkipNext: () -> Void
     let onSkipQueueItem: (Int64) -> Void
+    var onCustomAction: (String) -> Void = { _ in }
     let onDismiss: () -> Void
 
     @State private var dragOffsetY: CGFloat = 0
@@ -166,6 +167,52 @@ struct MediaInfoSheetView: View {
                 }
             }
 
+            // Quick Custom Actions (e.g. toggle danmaku, switch live line, refresh)
+            if !state.customActions.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Quick Actions")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+
+                    HStack(spacing: 8) {
+                        ForEach(state.customActions) { action in
+                            Button {
+                                HapticsEngine.shared.buttonClick()
+                                onCustomAction(action.id)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: customActionSymbol(for: action))
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Text(action.label)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(action.active ? Color(red: 0.56, green: 0.78, blue: 1.0) : .white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 38)
+                                .padding(.horizontal, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(
+                                            action.active
+                                                ? Color.blue.opacity(0.24)
+                                                : Color(red: 0.173, green: 0.173, blue: 0.18)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                                .strokeBorder(
+                                                    action.active ? Color.blue.opacity(0.5) : Color.clear,
+                                                    lineWidth: 0.75
+                                                )
+                                        )
+                                )
+                            }
+                            .buttonStyle(ScalePressButtonStyle())
+                        }
+                    }
+                }
+            }
+
             // Upcoming Queue (shown only when player publishes a MediaSession queue)
             if !state.queue.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
@@ -238,6 +285,19 @@ struct MediaInfoSheetView: View {
             )
             .ignoresSafeArea(edges: .bottom)
         )
+    }
+
+    private func customActionSymbol(for action: MediaCustomAction) -> String {
+        switch action.id {
+        case "toggle_danmaku":
+            return action.active ? "text.bubble.fill" : "text.bubble"
+        case "next_line":
+            return "antenna.radiowaves.left.and.right"
+        case "refresh_stream":
+            return "arrow.clockwise"
+        default:
+            return "sparkles"
+        }
     }
 
     private var subtitleLine: String {
