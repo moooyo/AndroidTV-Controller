@@ -20,16 +20,24 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import dev.moooyo.tx5companion.accessibility.Tx5AccessibilityService
 import dev.moooyo.tx5companion.api.AudioOutputActionResponse
 import dev.moooyo.tx5companion.api.AudioOutputState
 import dev.moooyo.tx5companion.api.BluetoothAudioDeviceInfo
+import dev.moooyo.tx5companion.api.NowPlayingState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -71,19 +79,44 @@ internal object BluetoothAudioClassifier {
     fun shouldAutoMuteOnDisconnect(
         wasBluetoothActive: Boolean,
         isBluetoothActiveNow: Boolean,
-        muteOnDisconnectEnabled: Boolean
+        muteOnDisconnectEnabled: Boolean,
+        isIntentionalDisconnect: Boolean = false
     ): Boolean {
+        if (isIntentionalDisconnect) return false
         return wasBluetoothActive && !isBluetoothActiveNow && muteOnDisconnectEnabled
+    }
+}
+
+internal object BluetoothAutoPolicy {
+    const val RECONNECT_COOLDOWN_MS = 60_000L
+
+    fun shouldAutoReconnect(
+        autoReconnectEnabled: Boolean,
+        hasPreferredDevice: Boolean,
+        isPreferredAlreadyActive: Boolean,
+        isScreenInteractive: Boolean,
+        manualDisconnectOverride: Boolean,
+        nowElapsedMs: Long,
+        lastAttemptElapsedMs: Long,
+        ignoreCooldown: Boolean = false
+    ): Boolean {
+        if (!autoReconnectEnabled || !hasPreferredDevice || isPreferredAlreadyActive) return false
+        if (!isScreenInteractive || manualDisconnectOverride) return false
+        if (!ignoreCooldown && lastAttemptElapsedMs > 0L && (nowElapsedMs - lastAttemptElapsedMs) < RECONNECT_COOLDOWN_MS) {
+            return false
+        }
+        return true
     }
 }
 
 class BluetoothAudioManager(
     private val context: Context,
-    private val activeMediaPackageProvider: () -> String?,
+    private val mediaStateFlow: StateFlow<NowPlayingState>,
     private val accessibilityEnabledProvider: () -> Boolean
 ) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private var workerThread: HandlerThread? = null
     @Volatile
@@ -92,6 +125,9 @@ class BluetoothAudioManager(
     private var pendingRefreshRunnable: Runnable? = null
     private var pendingNightGuard = false
     private val actionMutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var mediaCollectJob: Job? = null
+    private var autoReconnectJob: Job? = null
 
     @Volatile
     private var a2dpProxy: BluetoothA2dp? = null
@@ -101,6 +137,18 @@ class BluetoothAudioManager(
 
     @Volatile
     private var wasBluetoothActive = false
+
+    @Volatile
+    private var wasMediaPlaying = false
+
+    @Volatile
+    private var manualDisconnectOverride = false
+
+    @Volatile
+    private var lastAutoReconnectAttemptElapsedMs = 0L
+
+    @Volatile
+    private var suppressNightGuardUntilElapsedMs = 0L
 
     @Volatile
     private var lastActiveBluetoothName: String? = null
@@ -123,7 +171,47 @@ class BluetoothAudioManager(
         get() = prefs.getBoolean(KEY_MUTE_ON_DISCONNECT, true)
         set(value) {
             prefs.edit().putBoolean(KEY_MUTE_ON_DISCONNECT, value).apply()
-            refreshState(triggerNightGuard = false)
+            scheduleRefresh(triggerNightGuard = false, delayMs = 0L)
+        }
+
+    var autoReconnectEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_RECONNECT, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_RECONNECT, value).apply()
+            if (value) {
+                manualDisconnectOverride = false
+            }
+            scheduleRefresh(triggerNightGuard = false, delayMs = 0L)
+        }
+
+    var autoDisconnectOnSleep: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_DISCONNECT_ON_SLEEP, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_DISCONNECT_ON_SLEEP, value).apply()
+            scheduleRefresh(triggerNightGuard = false, delayMs = 0L)
+        }
+
+    private var preferredDeviceAddress: String?
+        get() = prefs.getString(KEY_PREFERRED_ADDRESS, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit().apply {
+                if (value.isNullOrBlank()) {
+                    remove(KEY_PREFERRED_ADDRESS)
+                    remove(KEY_PREFERRED_NAME)
+                    putBoolean(KEY_PREFERRED_CLEARED, true)
+                } else {
+                    putString(KEY_PREFERRED_ADDRESS, value)
+                    putBoolean(KEY_PREFERRED_CLEARED, false)
+                }
+            }.apply()
+        }
+
+    private var preferredDeviceName: String?
+        get() = prefs.getString(KEY_PREFERRED_NAME, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit().apply {
+                if (value.isNullOrBlank()) remove(KEY_PREFERRED_NAME) else putString(KEY_PREFERRED_NAME, value)
+            }.apply()
         }
 
     private val profileListener = object : BluetoothProfile.ServiceListener {
@@ -156,18 +244,35 @@ class BluetoothAudioManager(
         }
     }
 
-    private val bluetoothReceiver = object : BroadcastReceiver() {
+    private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val action = intent?.action ?: return
-            if (action == ACTION_BATTERY_LEVEL_CHANGED) {
-                val device = extractBluetoothDevice(intent)
-                val level = intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1)
-                val address = device?.address
-                if (!address.isNullOrBlank()) {
-                    if (level in 0..100) {
-                        batteryCache[address] = level
-                    } else {
-                        batteryCache.remove(address)
+            when (action) {
+                Intent.ACTION_SCREEN_ON -> {
+                    Log.i(TAG, "TV screen woke up — clearing manual BT override and checking auto-reconnect")
+                    manualDisconnectOverride = false
+                    scheduleAutoReconnect(reason = "screen_on", delayMs = WAKE_RECONNECT_DELAY_MS, ignoreCooldown = true)
+                    return
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    Log.i(TAG, "TV screen turned off — attempting silent Bluetooth release if enabled")
+                    autoReconnectJob?.cancel()
+                    manualDisconnectOverride = false
+                    if (autoDisconnectOnSleep) {
+                        handleScreenOffSilentDisconnect()
+                    }
+                    return
+                }
+                ACTION_BATTERY_LEVEL_CHANGED -> {
+                    val device = extractBluetoothDevice(intent)
+                    val level = intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1)
+                    val address = device?.address
+                    if (!address.isNullOrBlank()) {
+                        if (level in 0..100) {
+                            batteryCache[address] = level
+                        } else {
+                            batteryCache.remove(address)
+                        }
                     }
                 }
             }
@@ -195,18 +300,34 @@ class BluetoothAudioManager(
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(ACTION_BATTERY_LEVEL_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(bluetoothReceiver, filter, null, handler, Context.RECEIVER_EXPORTED)
+            context.registerReceiver(systemReceiver, filter, null, handler, Context.RECEIVER_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
-            context.registerReceiver(bluetoothReceiver, filter, null, handler)
+            context.registerReceiver(systemReceiver, filter, null, handler)
         }
 
         runCatching {
             bluetoothManager?.adapter?.getProfileProxy(context, profileListener, BluetoothProfile.A2DP)
         }.onFailure { e ->
             Log.w(TAG, "Failed to bind BluetoothA2dp proxy", e)
+        }
+
+        // Observe MediaStateMonitor playback starts so a speaker that disconnected during idle
+        // automatically reconnects the moment you start watching a video or live stream.
+        wasMediaPlaying = mediaStateFlow.value.isPlaying
+        mediaCollectJob = scope.launch {
+            mediaStateFlow.collect { state ->
+                val playingNow = state.isPlaying && state.tier != NowPlayingState.TIER_IDLE
+                val startedPlaying = !wasMediaPlaying && playingNow
+                wasMediaPlaying = playingNow
+                if (startedPlaying) {
+                    scheduleAutoReconnect(reason = "playback_start", delayMs = PLAYBACK_RECONNECT_DELAY_MS, ignoreCooldown = false)
+                }
+            }
         }
 
         scheduleRefresh(triggerNightGuard = false, delayMs = 0L)
@@ -216,6 +337,11 @@ class BluetoothAudioManager(
         if (!started) return
         started = false
 
+        mediaCollectJob?.cancel()
+        mediaCollectJob = null
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+
         synchronized(refreshLock) {
             pendingRefreshRunnable?.let { workerHandler?.removeCallbacks(it) }
             pendingRefreshRunnable = null
@@ -223,7 +349,7 @@ class BluetoothAudioManager(
         }
 
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
-        runCatching { context.unregisterReceiver(bluetoothReceiver) }
+        runCatching { context.unregisterReceiver(systemReceiver) }
         a2dpProxy?.let { proxy ->
             runCatching { bluetoothManager?.adapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
         }
@@ -252,6 +378,59 @@ class BluetoothAudioManager(
                 handler.postDelayed(runnable, delayMs)
             } else {
                 handler.post(runnable)
+            }
+        }
+    }
+
+    private fun scheduleAutoReconnect(reason: String, delayMs: Long, ignoreCooldown: Boolean) {
+        autoReconnectJob?.cancel()
+        autoReconnectJob = scope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            val snapshot = refreshState(triggerNightGuard = false)
+            val prefAddr = snapshot.preferredDeviceAddress
+            val prefName = snapshot.preferredDeviceName
+            val prefDevice = snapshot.devices.firstOrNull {
+                prefAddr != null && it.address.equals(prefAddr, ignoreCase = true)
+            }
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val shouldRun = BluetoothAutoPolicy.shouldAutoReconnect(
+                autoReconnectEnabled = snapshot.autoReconnectEnabled,
+                hasPreferredDevice = prefDevice != null && !prefName.isNullOrBlank(),
+                isPreferredAlreadyActive = prefDevice?.active == true,
+                isScreenInteractive = powerManager?.isInteractive != false,
+                manualDisconnectOverride = manualDisconnectOverride,
+                nowElapsedMs = nowElapsed,
+                lastAttemptElapsedMs = lastAutoReconnectAttemptElapsedMs,
+                ignoreCooldown = ignoreCooldown
+            )
+            if (!shouldRun || prefDevice == null || prefName.isNullOrBlank()) return@launch
+
+            actionMutex.withLock {
+                // Re-check inside lock so we never collide with an explicit user disconnect.
+                val latest = refreshState(triggerNightGuard = false)
+                val latestPref = latest.devices.firstOrNull { it.address.equals(prefDevice.address, ignoreCase = true) }
+                if (latestPref?.active == true || manualDisconnectOverride || powerManager?.isInteractive == false) {
+                    return@withLock
+                }
+                lastAutoReconnectAttemptElapsedMs = SystemClock.elapsedRealtime()
+                Log.i(TAG, "Auto-reconnecting preferred Bluetooth audio '$prefName' (reason=$reason)")
+                val connected = connectDeviceInternal(address = prefDevice.address, deviceName = prefName)
+                Log.i(TAG, "Auto-reconnect '$prefName' finished: handled=$connected")
+                refreshState(triggerNightGuard = false)
+            }
+        }
+    }
+
+    private fun handleScreenOffSilentDisconnect() {
+        scope.launch {
+            val snapshot = _stateFlow.value
+            val targetAddr = snapshot.activeDeviceAddress ?: snapshot.preferredDeviceAddress ?: return@launch
+            if (snapshot.activeRoute != AudioOutputState.ROUTE_BLUETOOTH) return@launch
+            suppressNightGuardUntilElapsedMs = SystemClock.elapsedRealtime() + INTENTIONAL_DISCONNECT_GUARD_MS
+            val disconnected = tryReflectA2dpDisconnect(targetAddr)
+            Log.i(TAG, "Screen-off silent A2DP disconnect ($targetAddr): $disconnected")
+            if (disconnected) {
+                refreshState(triggerNightGuard = false)
             }
         }
     }
@@ -298,8 +477,7 @@ class BluetoothAudioManager(
             emptySet()
         }
 
-        // Determine active BT address & name strictly from active media routing (so switching back to HDMI
-        // while headphones stay connected accurately reports HDMI as active).
+        // Determine active BT address & name strictly from active media routing.
         val activeAddressFromAudio = activeBtOutput?.address?.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
         val activeDevice: BluetoothDevice? = when {
             activeAddressFromAudio != null ->
@@ -317,12 +495,14 @@ class BluetoothAudioManager(
         }
         val activeDeviceAddress = activeDevice?.address ?: activeAddressFromAudio
 
-        // Night-mode guard: when Bluetooth headphones disconnect, optionally mute TV HDMI speakers immediately.
+        // Night-mode guard: mute TV HDMI speakers when BT disconnects unexpectedly (skipped on intentional sleep/manual disconnect).
         if (triggerNightGuard && wasBluetoothActive && !isBtActiveNow) {
+            val isIntentional = SystemClock.elapsedRealtime() < suppressNightGuardUntilElapsedMs
             val shouldMute = BluetoothAudioClassifier.shouldAutoMuteOnDisconnect(
                 wasBluetoothActive = true,
                 isBluetoothActiveNow = false,
-                muteOnDisconnectEnabled = muteOnDisconnect
+                muteOnDisconnectEnabled = muteOnDisconnect,
+                isIntentionalDisconnect = isIntentional
             )
             if (shouldMute) {
                 runCatching {
@@ -335,10 +515,12 @@ class BluetoothAudioManager(
                     Log.w(TAG, "Failed to auto-mute TV on BT disconnect", e)
                 }
             }
-            lastDisconnectDeviceName = lastActiveBluetoothName ?: "Bluetooth"
-            lastDisconnectAutoMuted = shouldMute
-            lastDisconnectTimestampMs = System.currentTimeMillis()
-            Log.i(TAG, "Bluetooth audio disconnected ($lastDisconnectDeviceName), autoMuted=$shouldMute")
+            if (!isIntentional) {
+                lastDisconnectDeviceName = lastActiveBluetoothName ?: "Bluetooth"
+                lastDisconnectAutoMuted = shouldMute
+                lastDisconnectTimestampMs = System.currentTimeMillis()
+                Log.i(TAG, "Bluetooth audio disconnected ($lastDisconnectDeviceName), autoMuted=$shouldMute")
+            }
         }
 
         wasBluetoothActive = isBtActiveNow
@@ -385,6 +567,22 @@ class BluetoothAudioManager(
             )
         }
 
+        // Auto-select sole paired BT audio device as preferred unless user explicitly cleared it.
+        var prefAddr = preferredDeviceAddress
+        var prefName = preferredDeviceName
+        if (prefAddr == null && !prefs.getBoolean(KEY_PREFERRED_CLEARED, false) && devices.size == 1) {
+            prefAddr = devices[0].address
+            prefName = devices[0].name
+            preferredDeviceAddress = prefAddr
+            preferredDeviceName = prefName
+        } else if (prefAddr != null) {
+            val matched = devices.firstOrNull { it.address.equals(prefAddr, ignoreCase = true) }
+            if (matched != null && matched.name != prefName) {
+                prefName = matched.name
+                preferredDeviceName = prefName
+            }
+        }
+
         val activeBattery = devices.firstOrNull { it.active }?.batteryLevel
             ?: activeDevice?.let { if (permissionGranted) readBatteryLevel(it) else null }
 
@@ -397,6 +595,10 @@ class BluetoothAudioManager(
             permissionGranted = permissionGranted,
             accessibilityEnabled = accessibilityEnabledProvider(),
             muteOnDisconnect = muteOnDisconnect,
+            preferredDeviceAddress = prefAddr,
+            preferredDeviceName = prefName,
+            autoReconnectEnabled = autoReconnectEnabled,
+            autoDisconnectOnSleep = autoDisconnectOnSleep,
             devices = devices,
             lastDisconnectDeviceName = lastDisconnectDeviceName,
             lastDisconnectAutoMuted = lastDisconnectAutoMuted,
@@ -410,7 +612,7 @@ class BluetoothAudioManager(
     }
 
     fun openMediaOutputDialog(): Boolean {
-        val pkg = activeMediaPackageProvider()?.takeIf { it.isNotBlank() } ?: context.packageName
+        val pkg = mediaStateFlow.value.packageName?.takeIf { it.isNotBlank() } ?: context.packageName
         return runCatching {
             val intent = Intent(ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG).apply {
                 setPackage(SYSTEM_UI_PACKAGE)
@@ -460,7 +662,9 @@ class BluetoothAudioManager(
         action: String,
         address: String?,
         deviceName: String?,
-        muteOnDisconnectFlag: Boolean?
+        muteOnDisconnectFlag: Boolean?,
+        autoReconnectFlag: Boolean?,
+        autoDisconnectOnSleepFlag: Boolean?
     ): AudioOutputActionResponse = actionMutex.withLock {
         when (action.lowercase()) {
             "open_output_dialog" -> {
@@ -479,9 +683,60 @@ class BluetoothAudioManager(
                 if (muteOnDisconnectFlag != null) {
                     muteOnDisconnect = muteOnDisconnectFlag
                 }
-                AudioOutputActionResponse(ok = true, handled = true, state = currentStateSnapshot())
+                AudioOutputActionResponse(ok = true, handled = true, state = refreshState(triggerNightGuard = false))
+            }
+            "set_preferred" -> {
+                if (address.isNullOrBlank()) {
+                    preferredDeviceAddress = null
+                    preferredDeviceName = null
+                } else {
+                    val resolvedName = resolveTargetName(address, deviceName) ?: address
+                    preferredDeviceAddress = address
+                    preferredDeviceName = resolvedName
+                    manualDisconnectOverride = false
+                }
+                AudioOutputActionResponse(ok = true, handled = true, state = refreshState(triggerNightGuard = false))
+            }
+            "set_auto_policy" -> {
+                if (autoReconnectFlag != null) {
+                    prefs.edit().putBoolean(KEY_AUTO_RECONNECT, autoReconnectFlag).apply()
+                    if (autoReconnectFlag) manualDisconnectOverride = false
+                }
+                if (autoDisconnectOnSleepFlag != null) {
+                    prefs.edit().putBoolean(KEY_AUTO_DISCONNECT_ON_SLEEP, autoDisconnectOnSleepFlag).apply()
+                }
+                // If user turned on automation with no preferred device selected yet, pick the active or sole device.
+                if ((autoReconnectEnabled || autoDisconnectOnSleep) && preferredDeviceAddress == null) {
+                    val current = refreshState(triggerNightGuard = false)
+                    val candidate = current.devices.firstOrNull { it.active } ?: current.devices.firstOrNull()
+                    if (candidate != null) {
+                        preferredDeviceAddress = candidate.address
+                        preferredDeviceName = candidate.name
+                    }
+                }
+                AudioOutputActionResponse(ok = true, handled = true, state = refreshState(triggerNightGuard = false))
+            }
+            "prepare_sleep_disconnect" -> {
+                val current = refreshState(triggerNightGuard = false)
+                if (!current.autoDisconnectOnSleep || current.activeRoute != AudioOutputState.ROUTE_BLUETOOTH) {
+                    return@withLock AudioOutputActionResponse(ok = true, handled = false, state = current)
+                }
+                val targetAddr = current.activeDeviceAddress ?: current.preferredDeviceAddress
+                val targetName = current.activeDeviceName ?: current.preferredDeviceName
+                if (targetName.isNullOrBlank()) {
+                    return@withLock AudioOutputActionResponse(ok = true, handled = false, state = current)
+                }
+                suppressNightGuardUntilElapsedMs = SystemClock.elapsedRealtime() + INTENTIONAL_DISCONNECT_GUARD_MS
+                manualDisconnectOverride = false
+                val handled = withContext(Dispatchers.IO) {
+                    disconnectDeviceInternal(address = targetAddr, deviceName = targetName)
+                }
+                val updated = refreshState(triggerNightGuard = false)
+                AudioOutputActionResponse(ok = true, handled = handled, state = updated)
             }
             "switch_hdmi" -> {
+                manualDisconnectOverride = true
+                suppressNightGuardUntilElapsedMs = SystemClock.elapsedRealtime() + INTENTIONAL_DISCONNECT_GUARD_MS
                 val handled = withContext(Dispatchers.IO) {
                     switchOutputViaAccessibility(targetDeviceName = null, mode = AccessibilitySwitchMode.SWITCH_HDMI)
                 }
@@ -503,8 +758,9 @@ class BluetoothAudioManager(
                         state = currentStateSnapshot()
                     )
                 }
+                manualDisconnectOverride = false
                 val handled = withContext(Dispatchers.IO) {
-                    switchOutputViaAccessibility(targetDeviceName = resolvedName, mode = AccessibilitySwitchMode.CONNECT_BT)
+                    connectDeviceInternal(address = address, deviceName = resolvedName)
                 }
                 val updated = refreshState(triggerNightGuard = false)
                 AudioOutputActionResponse(
@@ -524,8 +780,10 @@ class BluetoothAudioManager(
                         state = currentStateSnapshot()
                     )
                 }
+                manualDisconnectOverride = true
+                suppressNightGuardUntilElapsedMs = SystemClock.elapsedRealtime() + INTENTIONAL_DISCONNECT_GUARD_MS
                 val handled = withContext(Dispatchers.IO) {
-                    switchOutputViaAccessibility(targetDeviceName = resolvedName, mode = AccessibilitySwitchMode.DISCONNECT_BT)
+                    disconnectDeviceInternal(address = address, deviceName = resolvedName)
                 }
                 val updated = refreshState(triggerNightGuard = false)
                 AudioOutputActionResponse(
@@ -544,6 +802,52 @@ class BluetoothAudioManager(
         }
     }
 
+    private fun connectDeviceInternal(address: String?, deviceName: String): Boolean {
+        if (!address.isNullOrBlank() && tryReflectA2dpConnect(address)) {
+            Thread.sleep(500L)
+            return true
+        }
+        return switchOutputViaAccessibility(targetDeviceName = deviceName, mode = AccessibilitySwitchMode.CONNECT_BT)
+    }
+
+    private fun disconnectDeviceInternal(address: String?, deviceName: String): Boolean {
+        if (!address.isNullOrBlank() && tryReflectA2dpDisconnect(address)) {
+            Thread.sleep(350L)
+            return true
+        }
+        return switchOutputViaAccessibility(targetDeviceName = deviceName, mode = AccessibilitySwitchMode.DISCONNECT_BT)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun tryReflectA2dpConnect(address: String): Boolean {
+        val proxy = a2dpProxy ?: return false
+        val device = findBondedDevice(address) ?: return false
+        return runCatching {
+            val method = BluetoothA2dp::class.java.getMethod("connect", BluetoothDevice::class.java)
+            (method.invoke(proxy, device) as? Boolean) == true
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun tryReflectA2dpDisconnect(address: String): Boolean {
+        val proxy = a2dpProxy ?: return false
+        val device = findBondedDevice(address) ?: return false
+        return runCatching {
+            val method = BluetoothA2dp::class.java.getMethod("disconnect", BluetoothDevice::class.java)
+            (method.invoke(proxy, device) as? Boolean) == true
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun findBondedDevice(address: String): BluetoothDevice? {
+        if (!hasBluetoothConnectPermission()) return null
+        return runCatching {
+            bluetoothManager?.adapter?.bondedDevices?.firstOrNull {
+                it.address.equals(address, ignoreCase = true)
+            }
+        }.getOrNull()
+    }
+
     private enum class AccessibilitySwitchMode {
         SWITCH_HDMI,
         CONNECT_BT,
@@ -556,7 +860,6 @@ class BluetoothAudioManager(
     ): Boolean {
         val service = Tx5AccessibilityService.activeService()
         if (service == null) {
-            // Accessibility service disabled: fall back to opening native TV UI so user can pick with D-pad.
             when (mode) {
                 AccessibilitySwitchMode.SWITCH_HDMI -> openMediaOutputDialog()
                 AccessibilitySwitchMode.CONNECT_BT, AccessibilitySwitchMode.DISCONNECT_BT -> openBluetoothSettings()
@@ -580,7 +883,7 @@ class BluetoothAudioManager(
                 val name = targetDeviceName ?: return false
                 // Fast path: non-intrusive SystemUI Media Output overlay right over the playing video.
                 openMediaOutputDialog()
-                val clickedInOverlay = service.clickSystemUiMediaOutputItem(listOf(name), timeoutMs = 1400L)
+                val clickedInOverlay = service.clickSystemUiMediaOutputItem(listOf(name), timeoutMs = 1300L)
                 if (clickedInOverlay) {
                     Thread.sleep(300L)
                     dismissMediaOutputDialog()
@@ -601,7 +904,7 @@ class BluetoothAudioManager(
                 val name = targetDeviceName ?: return false
                 openBluetoothSettings()
                 val handled = service.toggleBluetoothDeviceInSettings(deviceName = name, connect = false)
-                Thread.sleep(500L)
+                Thread.sleep(450L)
                 handled
             }
         }
@@ -668,8 +971,17 @@ class BluetoothAudioManager(
     companion object {
         private const val TAG = "Tx5BluetoothAudio"
         private const val REFRESH_DEBOUNCE_MS = 150L
+        private const val WAKE_RECONNECT_DELAY_MS = 1_800L
+        private const val PLAYBACK_RECONNECT_DELAY_MS = 400L
+        private const val INTENTIONAL_DISCONNECT_GUARD_MS = 8_000L
+
         private const val PREFS_NAME = "tx5_bluetooth_audio_prefs"
         private const val KEY_MUTE_ON_DISCONNECT = "mute_on_disconnect"
+        private const val KEY_PREFERRED_ADDRESS = "preferred_device_address"
+        private const val KEY_PREFERRED_NAME = "preferred_device_name"
+        private const val KEY_PREFERRED_CLEARED = "preferred_device_cleared"
+        private const val KEY_AUTO_RECONNECT = "auto_reconnect_enabled"
+        private const val KEY_AUTO_DISCONNECT_ON_SLEEP = "auto_disconnect_on_sleep"
 
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private const val ACTION_LAUNCH_MEDIA_OUTPUT_DIALOG = "com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"

@@ -415,11 +415,19 @@ struct DevicePairingSheetView: View {
                     .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
             } else {
                 ForEach(audio.devices) { device in
+                    let isPreferred = audio.preferredDeviceAddress?.caseInsensitiveCompare(device.address) == .orderedSame
                     HStack(spacing: 10) {
-                        Image(systemName: "headphones")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(device.active ? Color.blue : Color.secondary)
-                            .frame(width: 24)
+                        Button {
+                            viewModel.setPreferredBluetoothDevice(isPreferred ? nil : device)
+                        } label: {
+                            Image(systemName: isPreferred ? "star.fill" : "star")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(isPreferred ? Color.yellow : Color.secondary.opacity(0.65))
+                                .frame(width: 24, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isPreferred ? "Preferred speaker" : "Set as preferred speaker")
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(device.name)
@@ -433,6 +441,10 @@ struct DevicePairingSheetView: View {
                                         ? String(localized: "Active")
                                         : (device.connected ? String(localized: "Connected") : String(localized: "Paired"))
                                 )
+                                if isPreferred {
+                                    Text("· \(String(localized: "Preferred"))")
+                                        .foregroundStyle(Color.yellow.opacity(0.9))
+                                }
                                 if let battery = device.batteryLevel {
                                     Text("· \(battery)%")
                                 }
@@ -461,6 +473,40 @@ struct DevicePairingSheetView: View {
                     }
                     .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
                 }
+            }
+
+            // Preferred speaker auto-reconnect & sleep release toggles
+            if !audio.devices.isEmpty || audio.preferredDeviceAddress != nil {
+                let targetName = audio.preferredDeviceName ?? audio.devices.first?.name ?? String(localized: "Bluetooth Audio")
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        isOn: Binding(
+                            get: { viewModel.audioOutput.autoReconnectEnabled },
+                            set: { viewModel.setBluetoothAutoReconnect($0) }
+                        )
+                    ) {
+                        Label("Auto-Reconnect on Play & Wake", systemImage: "arrow.trianglehead.2.clockwise")
+                    }
+                    Text("Reconnects \(targetName) when TV wakes or starts playing")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        isOn: Binding(
+                            get: { viewModel.audioOutput.autoDisconnectOnSleep },
+                            set: { viewModel.setBluetoothAutoDisconnectOnSleep($0) }
+                        )
+                    ) {
+                        Label("Disconnect on TV Sleep", systemImage: "bed.double.fill")
+                    }
+                    Text("Releases \(targetName) for phone or Mac when putting TV to sleep")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .listRowBackground(Color(red: 0.11, green: 0.11, blue: 0.118))
             }
 
             // Night-mode guard toggle

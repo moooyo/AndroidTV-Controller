@@ -233,6 +233,10 @@ data class AudioOutputState(
     val permissionGranted: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val muteOnDisconnect: Boolean = true,
+    val preferredDeviceAddress: String? = null,
+    val preferredDeviceName: String? = null,
+    val autoReconnectEnabled: Boolean = true,
+    val autoDisconnectOnSleep: Boolean = true,
     val devices: List<BluetoothAudioDeviceInfo> = emptyList(),
     val lastDisconnectDeviceName: String? = null,
     val lastDisconnectAutoMuted: Boolean = false,
@@ -249,7 +253,9 @@ data class AudioOutputActionRequest(
     val action: String,
     val address: String? = null,
     val deviceName: String? = null,
-    val muteOnDisconnect: Boolean? = null
+    val muteOnDisconnect: Boolean? = null,
+    val autoReconnectEnabled: Boolean? = null,
+    val autoDisconnectOnSleep: Boolean? = null
 )
 
 @Serializable

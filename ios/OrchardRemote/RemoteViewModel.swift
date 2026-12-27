@@ -734,6 +734,13 @@ final class RemoteViewModel {
         Task {
             if isSleeping {
                 await syncPowerStandbyMode()
+                if let companion = companionClient,
+                   companion.token != nil,
+                   audioOutput.autoDisconnectOnSleep,
+                   audioOutput.activeRoute == .bluetooth {
+                    // Release paired Bluetooth speaker while TV screen is still interactive before sleep.
+                    _ = try? await companion.performAudioOutputAction(.prepareSleepDisconnect)
+                }
             }
             try? await remoteClient.sendPowerToggle()
         }
@@ -1083,6 +1090,32 @@ final class RemoteViewModel {
         guard let companion = companionClient, companion.token != nil else { return }
         Task {
             _ = try? await companion.performAudioOutputAction(.setNightGuard, muteOnDisconnect: enabled)
+        }
+    }
+
+    func setPreferredBluetoothDevice(_ device: BluetoothAudioDevice?) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        HapticsEngine.shared.navigationTick(intensity: 0.45)
+        Task {
+            _ = try? await companion.performAudioOutputAction(
+                .setPreferred,
+                address: device?.address ?? "",
+                deviceName: device?.name ?? ""
+            )
+        }
+    }
+
+    func setBluetoothAutoReconnect(_ enabled: Bool) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        Task {
+            _ = try? await companion.performAudioOutputAction(.setAutoPolicy, autoReconnectEnabled: enabled)
+        }
+    }
+
+    func setBluetoothAutoDisconnectOnSleep(_ enabled: Bool) {
+        guard let companion = companionClient, companion.token != nil else { return }
+        Task {
+            _ = try? await companion.performAudioOutputAction(.setAutoPolicy, autoDisconnectOnSleep: enabled)
         }
     }
 
