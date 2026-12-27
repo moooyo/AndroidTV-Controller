@@ -70,6 +70,17 @@ struct CompanionModelTests {
                 "subtitle": "Channel Name"
               }
             ],
+            "customActions": [
+              {
+                "id": "toggle_danmaku",
+                "label": "关闭弹幕",
+                "active": true
+              },
+              {
+                "id": "refresh_stream",
+                "label": "刷新画面"
+              }
+            ],
             "timestampMs": 1734681234567
           }
         }
@@ -99,6 +110,10 @@ struct CompanionModelTests {
         #expect(state.canSkipPrevious == true)
         #expect(state.canSetPlaybackSpeed == true)
         #expect(state.queue == [MediaQueueItem(queueId: 123, title: "Next Video Title", subtitle: "Channel Name")])
+        #expect(state.customActions == [
+            MediaCustomAction(id: "toggle_danmaku", label: "关闭弹幕", active: true),
+            MediaCustomAction(id: "refresh_stream", label: "刷新画面", active: false),
+        ])
         #expect(state.timestampMs == 1_734_681_234_567)
 
         // Audio fallback tier & sparse payload defaults
@@ -211,6 +226,10 @@ struct CompanionModelTests {
         let skipQueue = try decodeDict(.skipQueueItem(queueId: 123))
         #expect(skipQueue["type"] as? String == "skip_queue_item")
         #expect(skipQueue["queueId"] as? Int == 123)
+
+        let customAction = try decodeDict(.customAction(action: "toggle_danmaku"))
+        #expect(customAction["type"] as? String == "custom_action")
+        #expect(customAction["action"] as? String == "toggle_danmaku")
 
         let launch = try decodeDict(.launchApp(packageName: "com.edde746.plezy"))
         #expect(launch["type"] as? String == "launch_app")

@@ -1,6 +1,7 @@
 package dev.moooyo.tx5companion
 
 import dev.moooyo.tx5companion.api.CompanionJson
+import dev.moooyo.tx5companion.api.MediaCustomAction
 import dev.moooyo.tx5companion.api.MediaQueueItem
 import dev.moooyo.tx5companion.api.NowPlayingState
 import dev.moooyo.tx5companion.api.VolumeActionRequest
@@ -33,6 +34,9 @@ class StateResolverTest {
             MediaQueueItem(queueId = 101L, title = "Up Next 1", subtitle = "Channel A"),
             MediaQueueItem(queueId = 102L, title = "Up Next 2", subtitle = null)
         ),
+        customActions: List<MediaCustomAction> = listOf(
+            MediaCustomAction(id = "toggle_danmaku", label = "弹幕", active = true)
+        ),
         liveCandidateSinceElapsedMs: Long = 0L,
         isLiveConfirmed: Boolean = false
     ) = SessionSnapshot(
@@ -53,6 +57,7 @@ class StateResolverTest {
         canSkipPrevious = true,
         canSetPlaybackSpeed = canSetPlaybackSpeed,
         queue = queue,
+        customActions = customActions,
         liveCandidateSinceElapsedMs = liveCandidateSinceElapsedMs,
         isLiveConfirmed = isLiveConfirmed
     )
@@ -87,6 +92,7 @@ class StateResolverTest {
         assertEquals(101L, state.queue[0].queueId)
         assertEquals("Up Next 1", state.queue[0].title)
         assertEquals("Channel A", state.queue[0].subtitle)
+        assertEquals(listOf(MediaCustomAction("toggle_danmaku", "弹幕", active = true)), state.customActions)
         assertEquals(1_734_681_234_567L, state.timestampMs)
     }
 

@@ -99,6 +99,11 @@ data class QueueSkipRequest(
 )
 
 @Serializable
+data class CustomActionRequest(
+    val action: String
+)
+
+@Serializable
 data class VolumeActionRequest(
     val action: String,
     val volume: Int? = null,
@@ -134,6 +139,13 @@ data class MediaQueueItem(
 )
 
 @Serializable
+data class MediaCustomAction(
+    val id: String,
+    val label: String,
+    val active: Boolean = false
+)
+
+@Serializable
 data class NowPlayingState(
     val tier: String,
     val packageName: String? = null,
@@ -153,6 +165,7 @@ data class NowPlayingState(
     val canSkipPrevious: Boolean = false,
     val canSetPlaybackSpeed: Boolean = false,
     val queue: List<MediaQueueItem> = emptyList(),
+    val customActions: List<MediaCustomAction> = emptyList(),
     val timestampMs: Long = 0L
 ) {
     companion object {

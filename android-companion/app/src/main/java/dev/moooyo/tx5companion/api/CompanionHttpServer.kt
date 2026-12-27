@@ -242,6 +242,19 @@ class CompanionHttpServer(
                     call.respond(HandledResponse(ok = true, handled = handled))
                 }
 
+                post("/api/media/custom-action") {
+                    if (!call.requireBearerAuth(pairingManager, allowQueryParam = false)) return@post
+                    val req = runCatching {
+                        CompanionJson.decodeFromString<CustomActionRequest>(call.receiveText())
+                    }.getOrNull()
+                    if (req == null || req.action.isBlank()) {
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("invalid_request"))
+                        return@post
+                    }
+                    val handled = mediaStateMonitor.sendCustomAction(req.action)
+                    call.respond(HandledResponse(ok = true, handled = handled))
+                }
+
                 get("/api/system/volume") {
                     if (!call.requireBearerAuth(pairingManager, allowQueryParam = false)) return@get
                     call.respond(mediaStateMonitor.getVolumeStatus())
@@ -401,6 +414,7 @@ class CompanionHttpServer(
             "media_action" -> cmd.action?.let { withContext(Dispatchers.IO) { mediaStateMonitor.dispatchAction(it) } }
             "set_speed" -> cmd.speed?.let { withContext(Dispatchers.IO) { mediaStateMonitor.setPlaybackSpeed(it) } }
             "skip_queue_item" -> cmd.queueId?.let { withContext(Dispatchers.IO) { mediaStateMonitor.skipToQueueItem(it) } }
+            "custom_action" -> cmd.action?.let { withContext(Dispatchers.IO) { mediaStateMonitor.sendCustomAction(it) } }
             "launch_app" -> cmd.packageName?.let { withContext(Dispatchers.IO) { appDockManager.launchApp(it) } }
             "set_volume" -> cmd.volume?.let { target ->
                 val status = withContext(Dispatchers.IO) {
