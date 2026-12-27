@@ -238,7 +238,7 @@ class Tx5AccessibilityService : AccessibilityService() {
         while (SystemClock.elapsedRealtime() < deadline) {
             val root = findWindowRoot("com.android.systemui")
             if (root != null) {
-                val matched = findNodeMatchingAnyLabel(root, targetLabels, exactFirst = true)
+                val matched = findNodeMatchingAnyLabel(root, targetLabels, allowSubstring = true)
                 if (matched != null && clickNodeOrClickableAncestor(matched)) {
                     Log.i(TAG, "Clicked SystemUI Media Output item: ${matched.text}")
                     return true
@@ -249,6 +249,21 @@ class Tx5AccessibilityService : AccessibilityService() {
         return false
     }
 
+    fun dismissSystemUiMediaOutputDialog() {
+        val root = findWindowRoot("com.android.systemui") ?: return
+        val doneNodes = runCatching {
+            root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/done")
+        }.getOrNull()
+        val clickedDone = doneNodes?.firstOrNull()?.let { clickNodeOrClickableAncestor(it) } == true
+        if (!clickedDone) {
+            val byLabel = findNodeMatchingAnyLabel(root, DONE_LABELS, allowSubstring = false)
+            if (byLabel == null || !clickNodeOrClickableAncestor(byLabel)) {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        }
+        Thread.sleep(180L)
+    }
+
     /**
      * Automates Android's Connected Devices / Bluetooth Settings screen to connect or disconnect
      * a paired Bluetooth audio device when SystemUI's overlay cannot perform the action directly.
@@ -257,14 +272,14 @@ class Tx5AccessibilityService : AccessibilityService() {
         val settingsRoot = waitForPackageRoot("com.android.settings", timeoutMs = 2400L) ?: return false
 
         // 1. Check if device row is already visible on Connected Devices dashboard; otherwise open "查看全部" / "See all".
-        var deviceNode = findNodeMatchingAnyLabel(settingsRoot, listOf(deviceName), exactFirst = true)
+        var deviceNode = findNodeMatchingAnyLabel(settingsRoot, listOf(deviceName), allowSubstring = true)
         if (deviceNode == null) {
-            val seeAll = findNodeMatchingAnyLabel(settingsRoot, SEE_ALL_LABELS, exactFirst = true)
+            val seeAll = findNodeMatchingAnyLabel(settingsRoot, SEE_ALL_LABELS, allowSubstring = false)
             if (seeAll != null && clickNodeOrClickableAncestor(seeAll)) {
                 Thread.sleep(450L)
                 val updatedRoot = findWindowRoot("com.android.settings")
                 if (updatedRoot != null) {
-                    deviceNode = findNodeMatchingAnyLabel(updatedRoot, listOf(deviceName), exactFirst = true)
+                    deviceNode = findNodeMatchingAnyLabel(updatedRoot, listOf(deviceName), allowSubstring = true)
                 }
             }
         }
@@ -273,7 +288,7 @@ class Tx5AccessibilityService : AccessibilityService() {
             return false
         }
 
-        // For disconnect, look for the sibling settings gear button first so we land on Device Details.
+        // For disconnect, open the Device Details page via the sibling settings gear icon.
         val clickedDevice = if (!connect) {
             clickSettingsGearSibling(deviceNode) || clickNodeOrClickableAncestor(deviceNode)
         } else {
@@ -281,17 +296,27 @@ class Tx5AccessibilityService : AccessibilityService() {
         }
         if (!clickedDevice) return false
 
-        Thread.sleep(450L)
-
-        // 2. If a detail page opened with explicit Connect / Disconnect buttons, click the requested action.
-        val detailRoot = findWindowRoot("com.android.settings")
-        if (detailRoot != null) {
-            val actionLabels = if (connect) CONNECT_LABELS else DISCONNECT_LABELS
-            val actionButton = findNodeMatchingAnyLabel(detailRoot, actionLabels, exactFirst = true)
-            if (actionButton != null) {
-                clickNodeOrClickableAncestor(actionButton)
-                Thread.sleep(320L)
+        // 2. For disconnect (or if connect opened a detail page), wait for and click exact Connect / Disconnect button.
+        val actionLabels = if (connect) CONNECT_LABELS else DISCONNECT_LABELS
+        val waitMs = if (connect) 500L else 2000L
+        val deadline = SystemClock.elapsedRealtime() + waitMs
+        var clickedActionButton = false
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val detailRoot = findWindowRoot("com.android.settings")
+            if (detailRoot != null) {
+                val actionButton = findNodeMatchingAnyLabel(detailRoot, actionLabels, allowSubstring = false)
+                if (actionButton != null && clickNodeOrClickableAncestor(actionButton)) {
+                    clickedActionButton = true
+                    Log.i(TAG, "Clicked Bluetooth settings action button: ${actionButton.text}")
+                    Thread.sleep(320L)
+                    break
+                }
             }
+            Thread.sleep(110L)
+        }
+
+        if (!connect && !clickedActionButton) {
+            Log.w(TAG, "Disconnect button not found for '$deviceName'")
         }
 
         // 3. Return cleanly out of Settings back to whatever TV app was playing.
@@ -335,7 +360,7 @@ class Tx5AccessibilityService : AccessibilityService() {
     private fun findNodeMatchingAnyLabel(
         root: AccessibilityNodeInfo,
         labels: List<String>,
-        exactFirst: Boolean
+        allowSubstring: Boolean
     ): AccessibilityNodeInfo? {
         val normalizedTargets = labels.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         if (normalizedTargets.isEmpty()) return null
@@ -343,15 +368,15 @@ class Tx5AccessibilityService : AccessibilityService() {
         val allNodes = ArrayList<AccessibilityNodeInfo>(64)
         collectAllNodes(root, allNodes, depth = 0, visited = intArrayOf(0))
 
-        if (exactFirst) {
-            for (node in allNodes) {
-                val text = node.text?.toString()?.trim()?.lowercase()
-                val desc = node.contentDescription?.toString()?.trim()?.lowercase()
-                if (normalizedTargets.any { it == text || it == desc }) {
-                    return node
-                }
+        for (node in allNodes) {
+            val text = node.text?.toString()?.trim()?.lowercase()
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase()
+            if (normalizedTargets.any { it == text || it == desc }) {
+                return node
             }
         }
+        if (!allowSubstring) return null
+
         for (node in allNodes) {
             val text = node.text?.toString()?.trim()?.lowercase().orEmpty()
             val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
@@ -535,6 +560,7 @@ class Tx5AccessibilityService : AccessibilityService() {
         }
 
         private const val REMOTE_SERVICE_PACKAGE = "com.google.android.tv.remote.service"
+        private val DONE_LABELS = listOf("完成", "Done")
         private val SEE_ALL_LABELS = listOf("查看全部", "See all", "查看所有设备")
         private val CONNECT_LABELS = listOf("连接", "Connect")
         private val DISCONNECT_LABELS = listOf("断开连接", "断开", "Disconnect")

@@ -807,7 +807,14 @@ class BluetoothAudioManager(
             Thread.sleep(500L)
             return true
         }
-        return switchOutputViaAccessibility(targetDeviceName = deviceName, mode = AccessibilitySwitchMode.CONNECT_BT)
+        val alreadyConnected = _stateFlow.value.devices.any {
+            (address != null && it.address.equals(address, ignoreCase = true) ||
+                it.name.equals(deviceName, ignoreCase = true)) && it.connected
+        }
+        return switchOutputViaAccessibility(
+            targetDeviceName = deviceName,
+            mode = if (alreadyConnected) AccessibilitySwitchMode.ACTIVATE_CONNECTED_BT else AccessibilitySwitchMode.CONNECT_BT
+        )
     }
 
     private fun disconnectDeviceInternal(address: String?, deviceName: String): Boolean {
@@ -850,6 +857,7 @@ class BluetoothAudioManager(
 
     private enum class AccessibilitySwitchMode {
         SWITCH_HDMI,
+        ACTIVATE_CONNECTED_BT,
         CONNECT_BT,
         DISCONNECT_BT
     }
@@ -861,7 +869,7 @@ class BluetoothAudioManager(
         val service = Tx5AccessibilityService.activeService()
         if (service == null) {
             when (mode) {
-                AccessibilitySwitchMode.SWITCH_HDMI -> openMediaOutputDialog()
+                AccessibilitySwitchMode.SWITCH_HDMI, AccessibilitySwitchMode.ACTIVATE_CONNECTED_BT -> openMediaOutputDialog()
                 AccessibilitySwitchMode.CONNECT_BT, AccessibilitySwitchMode.DISCONNECT_BT -> openBluetoothSettings()
             }
             return false
@@ -871,37 +879,43 @@ class BluetoothAudioManager(
             AccessibilitySwitchMode.SWITCH_HDMI -> {
                 openMediaOutputDialog()
                 val clicked = service.clickSystemUiMediaOutputItem(HDMI_LABELS, timeoutMs = 1800L)
-                if (clicked) {
-                    Thread.sleep(280L)
-                    dismissMediaOutputDialog()
-                    Thread.sleep(350L)
-                }
+                Thread.sleep(280L)
+                service.dismissSystemUiMediaOutputDialog()
+                Thread.sleep(300L)
                 clicked
+            }
+
+            AccessibilitySwitchMode.ACTIVATE_CONNECTED_BT -> {
+                val name = targetDeviceName ?: return false
+                openMediaOutputDialog()
+                val clickedInOverlay = service.clickSystemUiMediaOutputItem(listOf(name), timeoutMs = 1400L)
+                Thread.sleep(280L)
+                service.dismissSystemUiMediaOutputDialog()
+                if (clickedInOverlay) {
+                    Thread.sleep(450L)
+                    return true
+                }
+                Thread.sleep(150L)
+                openBluetoothSettings()
+                val handled = service.toggleBluetoothDeviceInSettings(deviceName = name, connect = true)
+                Thread.sleep(450L)
+                handled
             }
 
             AccessibilitySwitchMode.CONNECT_BT -> {
                 val name = targetDeviceName ?: return false
-                // Fast path: non-intrusive SystemUI Media Output overlay right over the playing video.
-                openMediaOutputDialog()
-                val clickedInOverlay = service.clickSystemUiMediaOutputItem(listOf(name), timeoutMs = 1300L)
-                if (clickedInOverlay) {
-                    Thread.sleep(300L)
-                    dismissMediaOutputDialog()
-                    Thread.sleep(500L)
-                    return true
-                }
-                dismissMediaOutputDialog()
-                Thread.sleep(150L)
-
-                // Fallback for disconnected paired device: automate Android Bluetooth Settings cleanly.
+                // Disconnected paired devices are not listed in SystemUI's Media Output dialog on TX5;
+                // open Connected Devices settings directly for a clean single-click reconnect.
+                service.dismissSystemUiMediaOutputDialog()
                 openBluetoothSettings()
                 val handled = service.toggleBluetoothDeviceInSettings(deviceName = name, connect = true)
-                Thread.sleep(500L)
+                Thread.sleep(450L)
                 handled
             }
 
             AccessibilitySwitchMode.DISCONNECT_BT -> {
                 val name = targetDeviceName ?: return false
+                service.dismissSystemUiMediaOutputDialog()
                 openBluetoothSettings()
                 val handled = service.toggleBluetoothDeviceInSettings(deviceName = name, connect = false)
                 Thread.sleep(450L)
