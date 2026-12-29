@@ -91,12 +91,16 @@ public final class ATVRemoteClient {
     private var shouldStayConnected: Bool = false
     private var transport: FramedTLSConnection?
     private var sessionTask: Task<Void, Never>?
+    private var receiveWatchdogTask: Task<Void, Never>?
     private var generation: UInt64 = 0
     private var handshakeCompleted: Bool = false
-    private var lastActivityAt: Date = .distantPast
+    private var isForegroundActive: Bool = false
+    private var lastReceivedAt: Date = .distantPast
     private var readyWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
 
     private static let backoffDelaysSeconds: [UInt64] = [1, 2, 4, 8, 15, 30]
+    internal static let defaultReceiveWatchdogTimeoutSeconds: TimeInterval = 16.0
+    private static let receiveWatchdogCheckIntervalSeconds: UInt64 = 4
 
     public init(
         connectTimeout: TimeInterval = 5.0,
@@ -128,32 +132,62 @@ public final class ATVRemoteClient {
     public func disconnect() {
         shouldStayConnected = false
         generation &+= 1
+        stopReceiveWatchdog()
         sessionTask?.cancel()
         sessionTask = nil
         transport?.cancel()
         transport = nil
         handshakeCompleted = false
+        lastReceivedAt = .distantPast
         resetLocalImeState()
         connectionState = .disconnected
         resolveReadyWaiters(false)
     }
 
+    /// Enables or disables the foreground receive-liveness watchdog so silently stalled sockets
+    /// recover promptly while the remote is on screen without waking the app in the background.
+    public func setForegroundActive(_ active: Bool) {
+        guard isForegroundActive != active else { return }
+        isForegroundActive = active
+        if active {
+            if case .connected = connectionState {
+                startReceiveWatchdog(generation: generation)
+            }
+        } else {
+            stopReceiveWatchdog()
+        }
+    }
+
     /// Immediately resets any exponential backoff timer and reconnects (ideal when returning to foreground).
-    /// When the app resumes after being suspended for >`staleThresholdSeconds`, forces a fresh TLS session
+    /// When the app resumes after receiving no frames for >`staleThresholdSeconds`, forces a fresh TLS session
     /// instead of trusting a potentially half-open zombie TCP socket. Pass `.infinity` when resuming from
     /// brief `.inactive` overlays (e.g. notifications/sheets) so live TLS sockets are never reset mid-use.
-    public func reconnectNow(staleThresholdSeconds: TimeInterval = 20.0) {
+    public func reconnectNow(staleThresholdSeconds: TimeInterval = 15.0) {
         guard shouldStayConnected, targetHost != nil, identity != nil else { return }
         switch connectionState {
         case .connecting:
             return
         case .connected:
-            if staleThresholdSeconds.isFinite && Date().timeIntervalSince(lastActivityAt) > staleThresholdSeconds {
+            if Self.isReceiveStale(
+                lastReceivedAt: lastReceivedAt,
+                now: Date(),
+                thresholdSeconds: staleThresholdSeconds
+            ) {
                 startSessionLoop(initialAttempt: 0)
             }
         case .disconnected, .reconnecting, .needsPairing:
             startSessionLoop(initialAttempt: 0)
         }
+    }
+
+    internal static func isReceiveStale(
+        lastReceivedAt: Date,
+        now: Date,
+        thresholdSeconds: TimeInterval
+    ) -> Bool {
+        guard thresholdSeconds.isFinite else { return false }
+        if thresholdSeconds <= 0 { return true }
+        return now.timeIntervalSince(lastReceivedAt) > thresholdSeconds
     }
 
     // MARK: - Control APIs
@@ -315,15 +349,45 @@ public final class ATVRemoteClient {
     private func startSessionLoop(initialAttempt: Int) {
         generation &+= 1
         let activeGen = generation
+        stopReceiveWatchdog()
         sessionTask?.cancel()
         transport?.cancel()
         transport = nil
         handshakeCompleted = false
+        lastReceivedAt = .distantPast
 
         sessionTask = Task { [weak self] in
             guard let self else { return }
             await self.runConnectionLoop(generation: activeGen, initialAttempt: initialAttempt)
         }
+    }
+
+    private func startReceiveWatchdog(generation activeGen: UInt64) {
+        stopReceiveWatchdog()
+        receiveWatchdogTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled, self.generation == activeGen, self.isForegroundActive {
+                try? await Task.sleep(nanoseconds: Self.receiveWatchdogCheckIntervalSeconds * 1_000_000_000)
+                guard !Task.isCancelled,
+                      self.generation == activeGen,
+                      self.isForegroundActive,
+                      case .connected = self.connectionState else {
+                    break
+                }
+                if Self.isReceiveStale(
+                    lastReceivedAt: self.lastReceivedAt,
+                    now: Date(),
+                    thresholdSeconds: Self.defaultReceiveWatchdogTimeoutSeconds
+                ) {
+                    self.startSessionLoop(initialAttempt: 0)
+                    break
+                }
+            }
+        }
+    }
+
+    private func stopReceiveWatchdog() {
+        receiveWatchdogTask?.cancel()
+        receiveWatchdogTask = nil
     }
 
     private func runConnectionLoop(generation activeGen: UInt64, initialAttempt: Int) async {
@@ -360,6 +424,7 @@ public final class ATVRemoteClient {
                 }
             }
 
+            stopReceiveWatchdog()
             transport?.cancel()
             transport = nil
             resetLocalImeState()
@@ -394,7 +459,7 @@ public final class ATVRemoteClient {
     }
 
     private func handleIncomingMessage(_ message: RemoteMessage, on connection: FramedTLSConnection) async throws {
-        lastActivityAt = Date()
+        lastReceivedAt = Date()
 
         if let configure = message.remoteConfigure {
             tvDeviceInfo = configure.deviceInfo
@@ -410,6 +475,9 @@ public final class ATVRemoteClient {
             handshakeCompleted = true
             connectionState = .connected
             resolveReadyWaiters(true)
+            if isForegroundActive {
+                startReceiveWatchdog(generation: generation)
+            }
         }
 
         if let ping = message.remotePingRequest {
@@ -530,7 +598,6 @@ public final class ATVRemoteClient {
         }
         do {
             try await transport.sendFrame(message.encode())
-            lastActivityAt = Date()
         } catch {
             throw RemoteClientError.sendFailed(error.localizedDescription)
         }

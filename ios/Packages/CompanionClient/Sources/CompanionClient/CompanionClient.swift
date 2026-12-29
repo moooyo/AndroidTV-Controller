@@ -71,11 +71,16 @@ public final class CompanionClient {
     private var wsLoopTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
     private var shouldStayConnected: Bool = false
+    private var isForegroundActive: Bool = false
     private var generation: UInt64 = 0
-    private var lastActivityAt: Date = .distantPast
+    private var lastReceivedAt: Date = .distantPast
+    private var lastSentAt: Date = .distantPast
+    private var pendingPingSentAt: Date?
 
     private static let backoffDelaysSeconds: [UInt64] = [1, 2, 4, 8, 15, 30]
-    private static let keepaliveIntervalSeconds: UInt64 = 15
+    internal static let foregroundKeepaliveIntervalSeconds: TimeInterval = 3.0
+    internal static let backgroundKeepaliveIntervalSeconds: TimeInterval = 15.0
+    internal static let keepalivePongTimeoutSeconds: TimeInterval = 3.0
 
     public init(
         host: String,
@@ -476,21 +481,67 @@ public final class CompanionClient {
         wsLoopTask = nil
         wsTask?.cancel(with: .goingAway, reason: nil)
         wsTask = nil
+        pendingPingSentAt = nil
+        lastReceivedAt = .distantPast
+        lastSentAt = .distantPast
         connectionState = .disconnected
     }
 
-    public func reconnectWebSocketNow(staleThresholdSeconds: TimeInterval = 18.0) {
+    /// Switches between a short foreground keepalive (prevents TV Wi-Fi power-save stalls and detects
+    /// dead sockets quickly) and a relaxed background keepalive interval.
+    public func setForegroundActive(_ active: Bool) {
+        guard isForegroundActive != active else { return }
+        isForegroundActive = active
+        if case .connected = connectionState, let wsTask {
+            startKeepalivePingLoop(for: wsTask, generation: generation)
+        }
+    }
+
+    public func reconnectWebSocketNow(staleThresholdSeconds: TimeInterval = 15.0) {
         guard shouldStayConnected else { return }
         switch connectionState {
         case .connecting:
             return
         case .connected:
-            if Date().timeIntervalSince(lastActivityAt) > staleThresholdSeconds {
+            if staleThresholdSeconds.isFinite && Date().timeIntervalSince(lastReceivedAt) > staleThresholdSeconds {
                 startWebSocketLoop(initialAttempt: 0)
             }
         case .disconnected, .reconnecting, .unauthorized:
             startWebSocketLoop(initialAttempt: 0)
         }
+    }
+
+    internal enum KeepaliveDecision: Equatable, Sendable {
+        case sleep(TimeInterval)
+        case sendPing
+        case timedOut
+    }
+
+    internal static func evaluateKeepalive(
+        isForegroundActive: Bool,
+        lastSentAt: Date,
+        lastReceivedAt: Date,
+        pendingPingSentAt: Date?,
+        now: Date
+    ) -> KeepaliveDecision {
+        if let pingSentAt = pendingPingSentAt {
+            let elapsed = now.timeIntervalSince(pingSentAt)
+            if elapsed >= keepalivePongTimeoutSeconds {
+                return .timedOut
+            }
+            return .sleep(max(0.05, keepalivePongTimeoutSeconds - elapsed))
+        }
+
+        let interval = isForegroundActive ? foregroundKeepaliveIntervalSeconds : backgroundKeepaliveIntervalSeconds
+        let latestActivity = max(lastSentAt, lastReceivedAt)
+        if latestActivity == .distantPast {
+            return .sendPing
+        }
+        let idle = now.timeIntervalSince(latestActivity)
+        if idle >= interval - 0.05 {
+            return .sendPing
+        }
+        return .sleep(max(0.05, interval - idle))
     }
 
     private func startWebSocketLoop(initialAttempt: Int) {
@@ -501,6 +552,9 @@ public final class CompanionClient {
         wsLoopTask?.cancel()
         wsTask?.cancel(with: .goingAway, reason: nil)
         wsTask = nil
+        pendingPingSentAt = nil
+        lastReceivedAt = .distantPast
+        lastSentAt = .distantPast
 
         wsLoopTask = Task { [weak self] in
             guard let self else { return }
@@ -536,6 +590,8 @@ public final class CompanionClient {
 
             do {
                 // Verify the socket handshake by sending an immediate ping and reading events.
+                let handshakeSentAt = Date()
+                pendingPingSentAt = handshakeSentAt
                 try await sendWebSocketCommand(.ping, over: task)
                 connectionState = .connected
                 startKeepalivePingLoop(for: task, generation: activeGen)
@@ -543,12 +599,14 @@ public final class CompanionClient {
                 while shouldStayConnected && generation == activeGen && !Task.isCancelled {
                     let message = try await task.receive()
                     receivedAnyMessage = true
-                    lastActivityAt = Date()
+                    lastReceivedAt = Date()
+                    pendingPingSentAt = nil
                     handleWebSocketMessage(message)
                 }
             } catch {
                 pingTask?.cancel()
                 pingTask = nil
+                pendingPingSentAt = nil
 
                 if Task.isCancelled || !shouldStayConnected || generation != activeGen {
                     break
@@ -565,6 +623,7 @@ public final class CompanionClient {
 
             pingTask?.cancel()
             pingTask = nil
+            pendingPingSentAt = nil
             task.cancel(with: .goingAway, reason: nil)
             wsTask = nil
 
@@ -587,15 +646,30 @@ public final class CompanionClient {
 
     private func startKeepalivePingLoop(for task: URLSessionWebSocketTask, generation activeGen: UInt64) {
         pingTask?.cancel()
-        pingTask = Task { [weak self] in
+        pingTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, self.generation == activeGen {
-                try? await Task.sleep(nanoseconds: Self.keepaliveIntervalSeconds * 1_000_000_000)
-                guard !Task.isCancelled, self.generation == activeGen else { break }
-                do {
-                    try await self.sendWebSocketCommand(.ping, over: task)
-                } catch {
+                let now = Date()
+                switch Self.evaluateKeepalive(
+                    isForegroundActive: self.isForegroundActive,
+                    lastSentAt: self.lastSentAt,
+                    lastReceivedAt: self.lastReceivedAt,
+                    pendingPingSentAt: self.pendingPingSentAt,
+                    now: now
+                ) {
+                case .sleep(let delaySeconds):
+                    let nanos = UInt64(max(0.05, delaySeconds) * 1_000_000_000)
+                    try? await Task.sleep(nanoseconds: nanos)
+                case .sendPing:
+                    self.pendingPingSentAt = now
+                    do {
+                        try await self.sendWebSocketCommand(.ping, over: task)
+                    } catch {
+                        task.cancel(with: .abnormalClosure, reason: nil)
+                        return
+                    }
+                case .timedOut:
                     task.cancel(with: .abnormalClosure, reason: nil)
-                    break
+                    return
                 }
             }
         }
@@ -610,6 +684,7 @@ public final class CompanionClient {
             throw CompanionError.decodingFailed("Failed to serialize command to UTF-8.")
         }
         try await task.send(.string(text))
+        lastSentAt = Date()
     }
 
     private func handleWebSocketMessage(_ message: URLSessionWebSocketTask.Message) {

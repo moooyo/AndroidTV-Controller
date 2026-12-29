@@ -267,6 +267,7 @@ final class RemoteViewModel {
             self?.handleTVVolumeConfirmation(level: level, max: maxLevel, muted: muted)
         }
 
+        remoteClient.setForegroundActive(isAppActive)
         if let profile = pairedProfile {
             connectUsingProfile(profile)
         }
@@ -292,6 +293,8 @@ final class RemoteViewModel {
             didEnterBackground = false
             hasHandledInitialActive = true
             isAppActive = true
+            remoteClient.setForegroundActive(true)
+            companionClient?.setForegroundActive(true)
             HapticsEngine.shared.prepare()
             liveActivityCoordinator.refreshAuthorizationCache()
             syncHardwareVolumeState()
@@ -302,12 +305,16 @@ final class RemoteViewModel {
             reconcileObservedState()
         case .inactive:
             isAppActive = false
+            remoteClient.setForegroundActive(false)
+            companionClient?.setForegroundActive(false)
             hardwareVolume.stop()
             resetVolumeSyncState()
             syncLiveActivity()
         case .background:
             didEnterBackground = true
             isAppActive = false
+            remoteClient.setForegroundActive(false)
+            companionClient?.setForegroundActive(false)
             hardwareVolume.stop()
             resetVolumeSyncState()
             syncLiveActivity()
@@ -585,6 +592,7 @@ final class RemoteViewModel {
             return existing
         }
         let client = CompanionClient(host: host, port: port, token: token, timeoutInterval: 5.0)
+        client.setForegroundActive(isAppActive)
         client.onVolumeUpdate = { [weak self] level, maxLevel, muted in
             self?.handleCompanionVolumeConfirmation(level: level, max: maxLevel, muted: muted)
         }
@@ -598,12 +606,12 @@ final class RemoteViewModel {
             if remoteClient.connectionState == .disconnected {
                 connectRemoteAsync(profile: profile)
             } else {
-                remoteClient.reconnectNow(staleThresholdSeconds: fromBackground ? 20.0 : .infinity)
+                remoteClient.reconnectNow(staleThresholdSeconds: fromBackground ? 15.0 : .infinity)
             }
         }
         if let companion = companionClient, profile.companionToken != nil {
             if fromBackground || companion.connectionState != .connected {
-                companion.reconnectWebSocketNow(staleThresholdSeconds: fromBackground ? 20.0 : .infinity)
+                companion.reconnectWebSocketNow(staleThresholdSeconds: fromBackground ? 15.0 : .infinity)
                 Task { await refreshCompanionAppsAndState(force: false) }
             }
         }
@@ -1445,7 +1453,8 @@ final class RemoteViewModel {
            nowPlaying.tier == .session,
            nowPlaying.canSeek {
             Task {
-                let handled = (try? await companion.fastSeekRelative(deltaMs: deltaMs).handled) ?? false
+                let resp = try? await companion.fastSeekRelative(deltaMs: deltaMs)
+                let handled = resp.map { $0.handled ?? $0.ok } ?? false
                 if !handled {
                     self.fallbackStepSeek(forward: seconds > 0)
                 }

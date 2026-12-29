@@ -473,6 +473,25 @@ struct ATVProtocolMessageTests {
         #expect(client.imeCompletions.isEmpty)
     }
 
+    @Test("ATVRemoteClient receive staleness checks threshold boundaries accurately")
+    @MainActor
+    func receiveStalenessEvaluation() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Infinite threshold never marks an active connection stale (brief .inactive overlays).
+        #expect(ATVRemoteClient.isReceiveStale(lastReceivedAt: .distantPast, now: base, thresholdSeconds: .infinity) == false)
+
+        // Zero or negative threshold forces reconnect immediately.
+        #expect(ATVRemoteClient.isReceiveStale(lastReceivedAt: base, now: base, thresholdSeconds: 0) == true)
+
+        // Within watchdog window -> healthy; past threshold -> stale.
+        let recent = base.addingTimeInterval(-10)
+        let expired = base.addingTimeInterval(-17)
+        #expect(ATVRemoteClient.isReceiveStale(lastReceivedAt: recent, now: base, thresholdSeconds: 16) == false)
+        #expect(ATVRemoteClient.isReceiveStale(lastReceivedAt: expired, now: base, thresholdSeconds: 16) == true)
+        #expect(ATVRemoteClient.isReceiveStale(lastReceivedAt: .distantPast, now: base, thresholdSeconds: 16) == true)
+    }
+
     @Test("RemoteImeFieldTraits maps Android InputType and EditorInfo imeOptions accurately")
     func imeFieldTraitsMapping() {
         // Password text field with DONE action
