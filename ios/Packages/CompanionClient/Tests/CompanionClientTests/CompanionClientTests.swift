@@ -589,4 +589,58 @@ struct CompanionClientHTTPTests {
             _ = try await client.confirmPairing(challengeId: "chal-1", code: "000000")
         }
     }
+
+    @Test("WebSocket keepalive adapts interval to foreground/background and detects pong timeout")
+    @MainActor
+    func webSocketKeepalivePolicy() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Foreground active: sleeps remaining time until 3s idle, then triggers ping.
+        let fgSleep = CompanionClient.evaluateKeepalive(
+            isForegroundActive: true,
+            lastSentAt: t0,
+            lastReceivedAt: t0,
+            pendingPingSentAt: nil,
+            now: t0.addingTimeInterval(1.0)
+        )
+        #expect(fgSleep == .sleep(2.0))
+
+        let fgPing = CompanionClient.evaluateKeepalive(
+            isForegroundActive: true,
+            lastSentAt: t0,
+            lastReceivedAt: t0,
+            pendingPingSentAt: nil,
+            now: t0.addingTimeInterval(3.0)
+        )
+        #expect(fgPing == .sendPing)
+
+        // Background: relaxes cadence to 15s so idle background sessions do not chatter.
+        let bgSleep = CompanionClient.evaluateKeepalive(
+            isForegroundActive: false,
+            lastSentAt: t0,
+            lastReceivedAt: t0,
+            pendingPingSentAt: nil,
+            now: t0.addingTimeInterval(5.0)
+        )
+        #expect(bgSleep == .sleep(10.0))
+
+        // Pending ping waits for pong timeout, then reports timedOut when unanswered.
+        let waitingForPong = CompanionClient.evaluateKeepalive(
+            isForegroundActive: true,
+            lastSentAt: t0,
+            lastReceivedAt: t0,
+            pendingPingSentAt: t0,
+            now: t0.addingTimeInterval(1.0)
+        )
+        #expect(waitingForPong == .sleep(2.0))
+
+        let pongTimedOut = CompanionClient.evaluateKeepalive(
+            isForegroundActive: true,
+            lastSentAt: t0,
+            lastReceivedAt: t0,
+            pendingPingSentAt: t0,
+            now: t0.addingTimeInterval(3.0)
+        )
+        #expect(pongTimedOut == .timedOut)
+    }
 }

@@ -70,7 +70,8 @@ private struct TouchpadGestureCanvas: View {
     @State private var isLongPressing = false
     @State private var longPressTask: Task<Void, Never>?
 
-    private let baseStepDistance: CGFloat = 38
+    private let firstStepDistance: CGFloat = 22
+    private let baseStepDistance: CGFloat = 36
     private let fastStepDistance: CGFloat = 24
     private let tapMaxDistance: CGFloat = 16
     private let longPressDelayNs: UInt64 = 380_000_000
@@ -144,7 +145,12 @@ private struct TouchpadGestureCanvas: View {
         guard !isLongPressing else { return }
 
         let velocity = hypot(value.velocity.width, value.velocity.height)
-        let threshold = velocity > 900 ? fastStepDistance : baseStepDistance
+        let threshold: CGFloat
+        if !hasSwiped {
+            threshold = firstStepDistance
+        } else {
+            threshold = velocity > 800 ? fastStepDistance : baseStepDistance
+        }
 
         if abs(dx) >= threshold || abs(dy) >= threshold {
             hasSwiped = true
@@ -155,7 +161,7 @@ private struct TouchpadGestureCanvas: View {
                 direction = dy > 0 ? .down : .up
             }
             lastAnchor = loc
-            HapticsEngine.shared.navigationTick(intensity: velocity > 900 ? 0.38 : 0.55)
+            HapticsEngine.shared.navigationTick(intensity: velocity > 800 ? 0.38 : 0.55)
             onNavigate(direction)
         }
     }

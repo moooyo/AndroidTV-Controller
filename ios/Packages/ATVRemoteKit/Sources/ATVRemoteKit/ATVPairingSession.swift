@@ -50,6 +50,9 @@ final class FramedTLSConnection: @unchecked Sendable {
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
         tcpOptions.enableKeepalive = true
+        tcpOptions.keepaliveIdle = 10
+        tcpOptions.keepaliveInterval = 3
+        tcpOptions.keepaliveCount = 3
 
         let parameters = NWParameters(tls: tlsOptions, tcp: tcpOptions)
         self.connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: parameters)
