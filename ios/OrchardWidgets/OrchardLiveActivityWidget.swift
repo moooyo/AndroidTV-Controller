@@ -48,20 +48,36 @@ struct OrchardLiveActivityWidget: Widget {
                     .padding(.top, 4)
                 }
 
-                // Full width below the camera cutout: unobstructed video title + LIVE badge
+                // Full width below the camera cutout: optional cover art + unobstructed video title + LIVE badge
                 DynamicIslandExpandedRegion(.center) {
-                    HStack(spacing: 8) {
-                        Text(context.state.displayTitle)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        if context.state.isLive {
-                            LiveActivityLiveBadge(compact: true)
+                    let artworkImage = SharedLiveActivityArtworkStore.loadUIImage(fileName: context.state.artworkFileName)
+                    HStack(alignment: .center, spacing: 10) {
+                        if let artworkImage {
+                            LiveActivityArtworkThumbnail(image: artworkImage, size: 38, cornerRadius: 8.5)
                         }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 8) {
+                                Text(context.state.displayTitle)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+
+                                if context.state.isLive {
+                                    LiveActivityLiveBadge(compact: true)
+                                }
+                            }
+
+                            if artworkImage != nil {
+                                Text(expandedSubtitle(deviceName: context.attributes.deviceName, state: context.state))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.56))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10)
                     .padding(.top, 3)
                 }
@@ -79,10 +95,20 @@ struct OrchardLiveActivityWidget: Widget {
                     .padding(.bottom, 6)
                 }
             } compactLeading: {
-                Image(systemName: "tv.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.leading, 2)
+                if let artworkImage = SharedLiveActivityArtworkStore.loadUIImage(fileName: context.state.artworkFileName) {
+                    LiveActivityArtworkThumbnail(
+                        image: artworkImage,
+                        size: 22,
+                        cornerRadius: 6,
+                        borderOpacity: 0.16
+                    )
+                    .padding(.leading, 1)
+                } else {
+                    Image(systemName: "tv.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.leading, 2)
+                }
             } compactTrailing: {
                 // Non-interactive status indicator matching Apple Now Playing semantics
                 if context.state.isLive {
@@ -102,11 +128,30 @@ struct OrchardLiveActivityWidget: Widget {
                         .padding(.trailing, 3)
                 }
             } minimal: {
-                Image(systemName: "tv.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                if let artworkImage = SharedLiveActivityArtworkStore.loadUIImage(fileName: context.state.artworkFileName) {
+                    LiveActivityArtworkThumbnail(
+                        image: artworkImage,
+                        size: 20,
+                        isCircular: true,
+                        borderOpacity: 0.16
+                    )
+                } else {
+                    Image(systemName: "tv.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
             }
             .keylineTint(Color.white.opacity(0.22))
         }
+    }
+
+    private func expandedSubtitle(
+        deviceName: String,
+        state: OrchardRemoteAttributes.ContentState
+    ) -> String {
+        if let appName = state.appName, !appName.isEmpty, appName != state.displayTitle {
+            return "\(deviceName) · \(appName)"
+        }
+        return deviceName
     }
 }

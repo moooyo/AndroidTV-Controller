@@ -133,6 +133,7 @@ final class RemoteViewModel {
     var isLoadingApps: Bool = false
     var currentArtwork: UIImage?
     private var loadedArtworkHash: String?
+    private var liveActivityArtworkFileName: String?
     private var artworkLoadTask: Task<Void, Never>?
     private var pendingIconPackages: Set<String> = []
     private var lastAppsRefreshAt: Date = .distantPast
@@ -352,6 +353,7 @@ final class RemoteViewModel {
             pinned: isLiveActivityPinned,
             deviceName: profile.displayName,
             nowPlaying: nowPlaying,
+            artworkFileName: liveActivityArtworkFileName,
             volumeLevel: volumeLevel,
             volumeMax: volumeMax,
             isMuted: isMuted
@@ -619,7 +621,11 @@ final class RemoteViewModel {
         artworkLoadTask?.cancel()
         artworkLoadTask = nil
         loadedArtworkHash = nil
+        liveActivityArtworkFileName = nil
         currentArtwork = nil
+        Task.detached(priority: .utility) {
+            SharedLiveActivityArtworkStore.clear()
+        }
         powerModeCanModify = nil
         lastSyncedPowerMode = nil
         isLiveActivityPinned = false
@@ -1894,6 +1900,11 @@ final class RemoteViewModel {
         let newHash = np.artworkHash
         if newHash != loadedArtworkHash {
             loadedArtworkHash = newHash
+            if let newHash, !newHash.isEmpty {
+                liveActivityArtworkFileName = SharedLiveActivityArtworkStore.existingFileName(for: newHash)
+            } else {
+                liveActivityArtworkFileName = nil
+            }
             artworkLoadTask?.cancel()
             artworkLoadTask = Task { @MainActor [weak self] in
                 await self?.loadArtwork(hash: newHash)
@@ -1909,6 +1920,14 @@ final class RemoteViewModel {
               let token = companion.token,
               let url = companion.artworkURL(hash: hash) else {
             currentArtwork = nil
+            let hadFile = liveActivityArtworkFileName != nil
+            liveActivityArtworkFileName = nil
+            Task.detached(priority: .utility) {
+                SharedLiveActivityArtworkStore.clear()
+            }
+            if hadFile {
+                syncLiveActivity()
+            }
             return
         }
         var req = URLRequest(url: url)
@@ -1919,17 +1938,27 @@ final class RemoteViewModel {
               http.statusCode == 200 else {
             if !Task.isCancelled {
                 currentArtwork = nil
+                if liveActivityArtworkFileName != nil {
+                    liveActivityArtworkFileName = nil
+                    syncLiveActivity()
+                }
             }
             return
         }
 
-        // Decode & pre-render JPEG off the main thread so MediaInfoSheet opens at 120Hz with zero hitch
-        let decoded: UIImage? = await Task.detached(priority: .utility) {
-            guard let raw = UIImage(data: data) else { return nil }
-            return raw.preparingForDisplay() ?? raw
+        // Decode & pre-render JPEG off the main thread for MediaInfoSheet, and write a compact
+        // 144×144 square JPEG into the App Group container for Dynamic Island & Lock Screen.
+        let processed: (image: UIImage?, sharedFileName: String?) = await Task.detached(priority: .utility) {
+            let sharedFileName = SharedLiveActivityArtworkStore.save(imageData: data, hash: hash)
+            guard let raw = UIImage(data: data) else { return (nil, sharedFileName) }
+            return (raw.preparingForDisplay() ?? raw, sharedFileName)
         }.value
 
         guard !Task.isCancelled, loadedArtworkHash == hash else { return }
-        currentArtwork = decoded
+        currentArtwork = processed.image
+        if liveActivityArtworkFileName != processed.sharedFileName {
+            liveActivityArtworkFileName = processed.sharedFileName
+            syncLiveActivity()
+        }
     }
 }
