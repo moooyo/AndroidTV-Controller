@@ -2,6 +2,7 @@ import ActivityKit
 import AppIntents
 import CompanionClient
 import Foundation
+import WidgetKit
 
 // MARK: - Shared Extension Command Helper
 
@@ -34,6 +35,12 @@ private enum QuickIntentRunner {
         )
     }
 
+    static func reloadControls(kinds: [String]) {
+        for kind in kinds {
+            ControlCenter.shared.reloadControls(ofKind: kind)
+        }
+    }
+
     /// Updates all active Live Activities while advancing playback position first if the caller
     /// only mutates volume/mute, preventing timeline rewind glitches.
     static func updateActivities(
@@ -55,21 +62,14 @@ private enum QuickIntentRunner {
             await activity.update(content)
         }
     }
-}
 
-// MARK: - Play / Pause Intent
-
-public struct TVPlayPauseIntent: LiveActivityIntent {
-    public static let title: LocalizedStringResource = "Play or Pause TV"
-    public static let description = IntentDescription("Toggle media playback on the paired Android TV.")
-    public static let openAppWhenRun: Bool = false
-
-    public init() {}
-
-    public func perform() async throws -> some IntentResult {
+    static func performPlaybackAction(
+        _ action: CompanionMediaAction,
+        expectedPlaying: Bool?
+    ) async {
         enum Outcome: Sendable {
             case synced(NowPlayingState)
-            case toggledWithoutState
+            case toggledWithoutState(Bool?)
             case unavailable
         }
 
@@ -78,11 +78,24 @@ public struct TVPlayPauseIntent: LiveActivityIntent {
                 return Outcome.unavailable
             }
             do {
-                _ = try await client.mediaAction(.toggle)
-                if let state = try? await client.fetchState() {
+                let response = try await client.mediaAction(action)
+                if response.handled ?? response.ok {
+                    // Allow Android's MediaSession callback a brief window to publish the new PlaybackState.
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                if var state = try? await client.fetchState() {
+                    if let expectedPlaying,
+                       (response.handled ?? response.ok),
+                       state.tier != .idle,
+                       state.isPlaying != expectedPlaying {
+                        try? await Task.sleep(for: .milliseconds(150))
+                        if let settled = try? await client.fetchState() {
+                            state = settled
+                        }
+                    }
                     return .synced(state)
                 }
-                return .toggledWithoutState
+                return .toggledWithoutState(expectedPlaying)
             } catch {
                 return .unavailable
             }
@@ -90,7 +103,13 @@ public struct TVPlayPauseIntent: LiveActivityIntent {
 
         switch result {
         case .synced(let fresh):
-            await QuickIntentRunner.updateActivities(preservesPlaybackClock: false) { state, _ in
+            let activePlaying = fresh.tier != .idle && fresh.isPlaying
+            SharedControlSnapshotStore.updatePlayback(
+                isPlaying: activePlaying,
+                appName: fresh.appName,
+                title: fresh.title
+            )
+            await updateActivities(preservesPlaybackClock: false) { state, _ in
                 state.tierRaw = fresh.tier.rawValue
                 state.appName = fresh.appName
                 state.title = fresh.title
@@ -101,14 +120,86 @@ public struct TVPlayPauseIntent: LiveActivityIntent {
                 state.durationMs = fresh.durationMs
                 state.playbackSpeed = fresh.playbackSpeed
             }
-        case .toggledWithoutState:
-            await QuickIntentRunner.updateActivities(preservesPlaybackClock: true) { state, _ in
-                state.isPlaying.toggle()
+            reloadControls(kinds: [ControlWidgetKinds.playPause])
+        case .toggledWithoutState(let expected):
+            let previous = SharedControlSnapshotStore.load()
+            let nextPlaying = expected ?? !previous.isPlaying
+            SharedControlSnapshotStore.updatePlayback(
+                isPlaying: nextPlaying,
+                appName: previous.appName,
+                title: previous.title
+            )
+            await updateActivities(preservesPlaybackClock: true) { state, _ in
+                state.isPlaying = expected ?? !state.isPlaying
             }
+            reloadControls(kinds: [ControlWidgetKinds.playPause])
         case .unavailable:
             break
         }
+    }
 
+    static func performMute(targetMuted: Bool?) async {
+        let volumeStatus: VolumeStatusResponse? = await Task { @MainActor in
+            guard let client = QuickIntentRunner.makeCompanionClient() else {
+                return nil
+            }
+            if let targetMuted {
+                if let current = try? await client.fetchVolume(), current.muted == targetMuted {
+                    return current
+                }
+            }
+            return try? await client.adjustVolume(.muteToggle)
+        }.value
+
+        if let volumeStatus {
+            SharedControlSnapshotStore.updateVolume(
+                volume: volumeStatus.volume,
+                maxVolume: volumeStatus.maxVolume,
+                isMuted: volumeStatus.muted
+            )
+            await updateActivities(preservesPlaybackClock: true) { state, _ in
+                state.volumeLevel = volumeStatus.volume
+                state.volumeMax = max(1, volumeStatus.maxVolume)
+                state.isMuted = volumeStatus.muted
+            }
+            reloadControls(kinds: ControlWidgetKinds.volumeKinds)
+        }
+    }
+}
+
+// MARK: - Play / Pause Intents
+
+public struct TVPlayPauseIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Play or Pause TV"
+    public static let description = IntentDescription("Toggle media playback on the paired Android TV.")
+    public static let openAppWhenRun: Bool = false
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await QuickIntentRunner.performPlaybackAction(.toggle, expectedPlaying: nil)
+        return .result()
+    }
+}
+
+public struct TVSetPlaybackIntent: SetValueIntent, LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Set TV Playback"
+    public static let description = IntentDescription("Play or pause media on the paired Android TV.")
+    public static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Playing")
+    public var value: Bool
+
+    public init() {
+        self.value = false
+    }
+
+    public init(value: Bool) {
+        self.value = value
+    }
+
+    public func perform() async throws -> some IntentResult {
+        await QuickIntentRunner.performPlaybackAction(value ? .play : .pause, expectedPlaying: value)
         return .result()
     }
 }
@@ -155,7 +246,7 @@ public struct TVSkipIntent: LiveActivityIntent {
     }
 }
 
-// MARK: - Mute Intent
+// MARK: - Mute Intents
 
 public struct TVMuteIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Mute TV"
@@ -165,21 +256,29 @@ public struct TVMuteIntent: LiveActivityIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        let volumeStatus: VolumeStatusResponse? = await Task { @MainActor in
-            guard let client = QuickIntentRunner.makeCompanionClient() else {
-                return nil
-            }
-            return try? await client.adjustVolume(.muteToggle)
-        }.value
+        await QuickIntentRunner.performMute(targetMuted: nil)
+        return .result()
+    }
+}
 
-        if let volumeStatus {
-            await QuickIntentRunner.updateActivities(preservesPlaybackClock: true) { state, _ in
-                state.volumeLevel = volumeStatus.volume
-                state.volumeMax = max(1, volumeStatus.maxVolume)
-                state.isMuted = volumeStatus.muted
-            }
-        }
+public struct TVSetMuteIntent: SetValueIntent, LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Set TV Mute"
+    public static let description = IntentDescription("Mute or unmute audio on the paired Android TV.")
+    public static let openAppWhenRun: Bool = false
 
+    @Parameter(title: "Muted")
+    public var value: Bool
+
+    public init() {
+        self.value = false
+    }
+
+    public init(value: Bool) {
+        self.value = value
+    }
+
+    public func perform() async throws -> some IntentResult {
+        await QuickIntentRunner.performMute(targetMuted: value)
         return .result()
     }
 }
@@ -213,11 +312,17 @@ public struct TVVolumeStepIntent: LiveActivityIntent {
         }.value
 
         if let volumeStatus {
+            SharedControlSnapshotStore.updateVolume(
+                volume: volumeStatus.volume,
+                maxVolume: volumeStatus.maxVolume,
+                isMuted: volumeStatus.muted
+            )
             await QuickIntentRunner.updateActivities(preservesPlaybackClock: true) { state, _ in
                 state.volumeLevel = volumeStatus.volume
                 state.volumeMax = max(1, volumeStatus.maxVolume)
                 state.isMuted = volumeStatus.muted
             }
+            QuickIntentRunner.reloadControls(kinds: ControlWidgetKinds.volumeKinds)
         }
 
         return .result()

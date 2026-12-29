@@ -754,6 +754,16 @@
         }
       }
     },
+    "Mute or unmute audio on the paired Android TV." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "静音或取消静音已配对的 Android TV。"
+          }
+        }
+      }
+    },
     "Mute TV" : {
       "localizations" : {
         "zh-Hans" : {
@@ -770,6 +780,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "耳机断开自动静音电视"
+          }
+        }
+      }
+    },
+    "Muted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已静音"
           }
         }
       }
@@ -984,12 +1004,32 @@
         }
       }
     },
+    "Paused" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暂停"
+          }
+        }
+      }
+    },
     "Play or Pause" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "播放或暂停"
+          }
+        }
+      }
+    },
+    "Play or pause media on the paired Android TV." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放或暂停已配对 Android TV 上的媒体。"
           }
         }
       }
@@ -1294,6 +1334,26 @@
         }
       }
     },
+    "Set TV Mute" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置电视静音"
+          }
+        }
+      }
+    },
+    "Set TV Playback" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置电视播放状态"
+          }
+        }
+      }
+    },
     "Shows a floating pill only for recognized YouTube, Bilibili, and live stream links" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1350,6 +1410,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "精准提示"
+          }
+        }
+      }
+    },
+    "Sound On" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有声"
           }
         }
       }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public struct PairedTVProfile: Codable, Equatable, Sendable {
     public var host: String
@@ -47,6 +48,120 @@ public enum ClipboardCastMode: String, Codable, CaseIterable, Sendable {
     case smartBanner = "smart_banner"
     /// Disable automatic clipboard scanning; manual casting remains available in App Launcher.
     case off = "off"
+}
+
+/// Stable Control Center widget identifiers shared across the main app, intents, and widget extension.
+public enum ControlWidgetKinds {
+    public static let open = "dev.moooyo.androidtvcontroller.control.open"
+    public static let playPause = "dev.moooyo.androidtvcontroller.control.playpause"
+    public static let mute = "dev.moooyo.androidtvcontroller.control.mute"
+    public static let volumeUp = "dev.moooyo.androidtvcontroller.control.volumeup"
+    public static let volumeDown = "dev.moooyo.androidtvcontroller.control.volumedown"
+
+    public static let volumeKinds: [String] = [mute, volumeUp, volumeDown]
+    public static let dynamicKinds: [String] = [playPause, mute, volumeUp, volumeDown]
+}
+
+/// Lightweight playback and volume snapshot persisted in the App Group container so
+/// Control Center widgets render instant status updates without blocking on redundant network calls.
+public struct SharedControlSnapshot: Codable, Equatable, Sendable {
+    public var isPlaying: Bool
+    public var appName: String?
+    public var title: String?
+    public var playbackUpdatedAt: Date?
+    public var volume: Int?
+    public var maxVolume: Int
+    public var isMuted: Bool
+    public var volumeUpdatedAt: Date?
+
+    public init(
+        isPlaying: Bool = false,
+        appName: String? = nil,
+        title: String? = nil,
+        playbackUpdatedAt: Date? = nil,
+        volume: Int? = nil,
+        maxVolume: Int = 25,
+        isMuted: Bool = false,
+        volumeUpdatedAt: Date? = nil
+    ) {
+        self.isPlaying = isPlaying
+        self.appName = appName
+        self.title = title
+        self.playbackUpdatedAt = playbackUpdatedAt
+        self.volume = volume
+        self.maxVolume = max(1, maxVolume)
+        self.isMuted = isMuted
+        self.volumeUpdatedAt = volumeUpdatedAt
+    }
+
+    public static let empty = SharedControlSnapshot()
+}
+
+/// Thread-safe store for `SharedControlSnapshot` backed by App Group UserDefaults.
+public enum SharedControlSnapshotStore {
+    private static let key = "shared_control_snapshot_v1"
+    private static let lock = OSAllocatedUnfairLock()
+
+    public static func load() -> SharedControlSnapshot {
+        lock.withLock {
+            loadUnlocked()
+        }
+    }
+
+    public static func updatePlayback(
+        isPlaying: Bool,
+        appName: String?,
+        title: String?,
+        at now: Date = Date()
+    ) {
+        lock.withLock {
+            var snapshot = loadUnlocked()
+            snapshot.isPlaying = isPlaying
+            snapshot.appName = appName
+            snapshot.title = title
+            snapshot.playbackUpdatedAt = now
+            saveUnlocked(snapshot)
+        }
+    }
+
+    public static func updateVolume(
+        volume: Int,
+        maxVolume: Int,
+        isMuted: Bool,
+        at now: Date = Date()
+    ) {
+        lock.withLock {
+            var snapshot = loadUnlocked()
+            snapshot.volume = volume
+            snapshot.maxVolume = max(1, maxVolume)
+            snapshot.isMuted = isMuted
+            snapshot.volumeUpdatedAt = now
+            saveUnlocked(snapshot)
+        }
+    }
+
+    public static func clear() {
+        lock.withLock {
+            UserDefaults(suiteName: SharedProfileReader.appGroupID)?.removeObject(forKey: key)
+        }
+    }
+
+    private static func loadUnlocked() -> SharedControlSnapshot {
+        guard let defaults = UserDefaults(suiteName: SharedProfileReader.appGroupID),
+              let data = defaults.data(forKey: key),
+              let snapshot = try? JSONDecoder().decode(SharedControlSnapshot.self, from: data) else {
+            return .empty
+        }
+        return snapshot
+    }
+
+    private static func saveUnlocked(_ snapshot: SharedControlSnapshot) {
+        guard let defaults = UserDefaults(suiteName: SharedProfileReader.appGroupID),
+              let data = try? JSONEncoder().encode(snapshot) else {
+            return
+        }
+        defaults.set(data, forKey: key)
+    }
 }
 
 /// Thread-safe reader for the paired TV profile stored in the shared App Group container.
