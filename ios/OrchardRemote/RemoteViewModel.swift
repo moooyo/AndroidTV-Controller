@@ -3,6 +3,7 @@ import CompanionClient
 import Foundation
 import SwiftUI
 import UIKit
+import WidgetKit
 
 struct PlaybackSurfaceFlags: Equatable, Sendable {
     var isPlayingMedia: Bool = false
@@ -26,6 +27,23 @@ final class RemoteViewModel {
     private var companionClient: CompanionClient?
     private var pairingSession: ATVPairingSession?
     private var clientIdentity: ClientIdentity?
+
+    private struct ControlPlaybackKey: Equatable {
+        let isPlaying: Bool
+        let appName: String?
+        let title: String?
+    }
+
+    private struct ControlVolumeKey: Equatable {
+        let volume: Int
+        let maxVolume: Int
+        let isMuted: Bool
+    }
+
+    private var lastControlPlaybackKey: ControlPlaybackKey?
+    private var lastControlVolumeKey: ControlVolumeKey?
+    private var pendingControlReloadKinds: Set<String> = []
+    private var controlCenterReloadTask: Task<Void, Never>?
 
     // MARK: - UI State
 
@@ -326,6 +344,7 @@ final class RemoteViewModel {
     func syncLiveActivity() {
         guard let profile = pairedProfile else {
             liveActivityCoordinator.endAll()
+            clearControlCenterSnapshot()
             return
         }
         liveActivityCoordinator.sync(
@@ -337,6 +356,68 @@ final class RemoteViewModel {
             volumeMax: volumeMax,
             isMuted: isMuted
         )
+        syncControlCenterSnapshot()
+    }
+
+    private func syncControlCenterSnapshot() {
+        let hasActiveMedia = nowPlaying.tier == .session || nowPlaying.tier == .audioFallback
+        let playbackKey = ControlPlaybackKey(
+            isPlaying: hasActiveMedia && nowPlaying.isPlaying,
+            appName: hasActiveMedia ? nowPlaying.appName : nil,
+            title: hasActiveMedia ? nowPlaying.title : nil
+        )
+        if playbackKey != lastControlPlaybackKey {
+            lastControlPlaybackKey = playbackKey
+            SharedControlSnapshotStore.updatePlayback(
+                isPlaying: playbackKey.isPlaying,
+                appName: playbackKey.appName,
+                title: playbackKey.title
+            )
+            scheduleControlCenterReload(kinds: [ControlWidgetKinds.playPause])
+        }
+
+        let volumeKey = ControlVolumeKey(
+            volume: volumeLevel,
+            maxVolume: volumeMax,
+            isMuted: isMuted
+        )
+        if volumeKey != lastControlVolumeKey {
+            lastControlVolumeKey = volumeKey
+            SharedControlSnapshotStore.updateVolume(
+                volume: volumeKey.volume,
+                maxVolume: volumeKey.maxVolume,
+                isMuted: volumeKey.isMuted
+            )
+            scheduleControlCenterReload(kinds: ControlWidgetKinds.volumeKinds)
+        }
+    }
+
+    private func clearControlCenterSnapshot() {
+        let hadSyncedState = lastControlPlaybackKey != nil || lastControlVolumeKey != nil
+        lastControlPlaybackKey = nil
+        lastControlVolumeKey = nil
+        SharedControlSnapshotStore.clear()
+        if hadSyncedState {
+            scheduleControlCenterReload(kinds: ControlWidgetKinds.dynamicKinds)
+        }
+    }
+
+    private func scheduleControlCenterReload(kinds: [String]) {
+        pendingControlReloadKinds.formUnion(kinds)
+        controlCenterReloadTask?.cancel()
+        controlCenterReloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, let self else { return }
+            let toReload = Array(self.pendingControlReloadKinds)
+            self.pendingControlReloadKinds.removeAll()
+            self.controlCenterReloadTask = nil
+            guard !toReload.isEmpty else { return }
+            Task.detached(priority: .utility) {
+                for kind in toReload {
+                    ControlCenter.shared.reloadControls(ofKind: kind)
+                }
+            }
+        }
     }
 
     private func syncHardwareVolumeState() {
@@ -545,6 +626,7 @@ final class RemoteViewModel {
         pendingClipboardLink = nil
         statusToastMessage = nil
         liveActivityCoordinator.endAll()
+        clearControlCenterSnapshot()
     }
 
     // MARK: - Connection Management
