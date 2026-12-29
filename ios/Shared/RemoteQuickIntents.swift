@@ -109,10 +109,21 @@ private enum QuickIntentRunner {
                 appName: fresh.appName,
                 title: fresh.title
             )
+            let resolvedArtworkFile: String?
+            if let hash = fresh.artworkHash, !hash.isEmpty {
+                resolvedArtworkFile = SharedLiveActivityArtworkStore.existingFileName(for: hash)
+            } else {
+                resolvedArtworkFile = nil
+            }
             await updateActivities(preservesPlaybackClock: false) { state, _ in
                 state.tierRaw = fresh.tier.rawValue
                 state.appName = fresh.appName
                 state.title = fresh.title
+                if fresh.artworkHash == nil || fresh.artworkHash?.isEmpty == true {
+                    state.artworkFileName = nil
+                } else if let resolvedArtworkFile {
+                    state.artworkFileName = resolvedArtworkFile
+                }
                 state.isPlaying = fresh.isPlaying
                 state.isLive = fresh.isLive
                 state.canSeek = fresh.canSeek

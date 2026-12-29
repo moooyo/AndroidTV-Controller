@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import os
+import UIKit
 
 public struct PairedTVProfile: Codable, Equatable, Sendable {
     public var host: String
@@ -161,6 +163,149 @@ public enum SharedControlSnapshotStore {
             return
         }
         defaults.set(data, forKey: key)
+    }
+}
+
+/// Manages compact square JPEG media artwork inside the App Group shared container
+/// so Dynamic Island and Lock Screen Live Activities stay well within WidgetKit's
+/// 4 KB ContentState limit and extension memory budget.
+public enum SharedLiveActivityArtworkStore {
+    private static let directoryName = "LiveActivityArtwork"
+    private static let targetPixelSize: Int = 144
+    private static let maxDecodePixelSize: Int = 512
+    private static let jpegQuality: CGFloat = 0.82
+    private static let lock = OSAllocatedUnfairLock()
+
+    public static func fileName(for hash: String) -> String? {
+        let sanitized = hash.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        guard !sanitized.isEmpty else { return nil }
+        return "art_\(String(sanitized.prefix(48))).jpg"
+    }
+
+    public static func existingFileName(for hash: String) -> String? {
+        guard let name = fileName(for: hash) else { return nil }
+        return lock.withLock {
+            guard let dir = artworkDirectoryURL(createIfNeeded: false) else { return nil }
+            let url = dir.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: url.path) ? name : nil
+        }
+    }
+
+    /// Downscales and center-crops raw image bytes into a 144×144 px JPEG in the shared
+    /// App Group directory, removing any previous artwork files to keep disk usage bounded.
+    public static func save(imageData: Data, hash: String) -> String? {
+        guard let name = fileName(for: hash),
+              let jpegData = renderSquareJPEG(from: imageData) else {
+            return nil
+        }
+        return lock.withLock {
+            guard let dir = artworkDirectoryURL(createIfNeeded: true) else { return nil }
+            let targetURL = dir.appendingPathComponent(name)
+            do {
+                try jpegData.write(to: targetURL, options: .atomic)
+                if let entries = try? FileManager.default.contentsOfDirectory(
+                    at: dir,
+                    includingPropertiesForKeys: nil
+                ) {
+                    for entry in entries where entry.lastPathComponent != name {
+                        try? FileManager.default.removeItem(at: entry)
+                    }
+                }
+                return name
+            } catch {
+                return nil
+            }
+        }
+    }
+
+    public static func loadUIImage(fileName: String?) -> UIImage? {
+        guard let fileName,
+              !fileName.isEmpty,
+              !fileName.contains("/"),
+              !fileName.contains(".."),
+              let dir = artworkDirectoryURL(createIfNeeded: false) else {
+            return nil
+        }
+        let url = dir.appendingPathComponent(fileName)
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    public static func clear() {
+        lock.withLock {
+            guard let dir = artworkDirectoryURL(createIfNeeded: false),
+                  let entries = try? FileManager.default.contentsOfDirectory(
+                      at: dir,
+                      includingPropertiesForKeys: nil
+                  ) else {
+                return
+            }
+            for entry in entries {
+                try? FileManager.default.removeItem(at: entry)
+            }
+        }
+    }
+
+    private static func artworkDirectoryURL(createIfNeeded: Bool) -> URL? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: SharedProfileReader.appGroupID
+        ) else {
+            return nil
+        }
+        let dir = container.appendingPathComponent(directoryName, isDirectory: true)
+        if createIfNeeded && !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    private static func renderSquareJPEG(from data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+
+        // Size decode dimension so the shorter side stays >= targetPixelSize for crisp center-cropping.
+        var decodeMax = targetPixelSize
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
+           let height = props[kCGImagePropertyPixelHeight] as? CGFloat,
+           width > 0, height > 0 {
+            let aspect = max(width, height) / min(width, height)
+            decodeMax = min(maxDecodePixelSize, max(targetPixelSize, Int(ceil(CGFloat(targetPixelSize) * aspect))))
+        }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceThumbnailMaxPixelSize: decodeMax,
+        ]
+        guard let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+
+        let side = CGFloat(targetPixelSize)
+        let srcW = CGFloat(decoded.width)
+        let srcH = CGFloat(decoded.height)
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        let scale = max(side / srcW, side / srcH)
+        let drawW = srcW * scale
+        let drawH = srcH * scale
+        let drawRect = CGRect(
+            x: (side - drawW) / 2.0,
+            y: (side - drawH) / 2.0,
+            width: drawW,
+            height: drawH
+        )
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        let square = renderer.image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            UIImage(cgImage: decoded).draw(in: drawRect)
+        }
+        return square.jpegData(compressionQuality: jpegQuality)
     }
 }
 

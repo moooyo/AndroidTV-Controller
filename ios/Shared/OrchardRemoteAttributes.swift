@@ -7,6 +7,7 @@ public struct OrchardRemoteAttributes: ActivityAttributes, Sendable {
         public var tierRaw: String
         public var appName: String?
         public var title: String?
+        public var artworkFileName: String?
         public var isPlaying: Bool
         public var isLive: Bool
         public var canSeek: Bool
@@ -22,6 +23,7 @@ public struct OrchardRemoteAttributes: ActivityAttributes, Sendable {
             tierRaw: String,
             appName: String? = nil,
             title: String? = nil,
+            artworkFileName: String? = nil,
             isPlaying: Bool = false,
             isLive: Bool = false,
             canSeek: Bool = false,
@@ -36,6 +38,7 @@ public struct OrchardRemoteAttributes: ActivityAttributes, Sendable {
             self.tierRaw = tierRaw
             self.appName = appName
             self.title = title
+            self.artworkFileName = artworkFileName
             self.isPlaying = isPlaying
             self.isLive = isLive
             self.canSeek = canSeek

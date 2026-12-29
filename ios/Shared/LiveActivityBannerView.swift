@@ -1,5 +1,49 @@
 import AppIntents
 import SwiftUI
+import UIKit
+
+/// Styled square or circular cover artwork thumbnail for Dynamic Island and Lock Screen.
+public struct LiveActivityArtworkThumbnail: View {
+    public let image: UIImage
+    public let size: CGFloat
+    public let cornerRadius: CGFloat
+    public let isCircular: Bool
+    public let borderOpacity: Double
+
+    public init(
+        image: UIImage,
+        size: CGFloat,
+        cornerRadius: CGFloat = 8,
+        isCircular: Bool = false,
+        borderOpacity: Double = 0.14
+    ) {
+        self.image = image
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.isCircular = isCircular
+        self.borderOpacity = borderOpacity
+    }
+
+    public var body: some View {
+        let base = Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: size, height: size)
+
+        if isCircular {
+            base
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5))
+        } else {
+            base
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
+                )
+        }
+    }
+}
 
 /// Shared pure OLED black Lock Screen & Dynamic Island Live Activity presentation
 /// matching the Apple TV Remote visual design language (`#000000` / `#2C2C2E`).
@@ -27,46 +71,52 @@ public struct LockScreenRemoteView: View {
         .background(Color.black)
     }
 
-    // Two-line Apple-native hierarchy: compact metadata row + dedicated full-width title line
+    // Two-line Apple-native hierarchy: optional leading artwork + compact metadata row + title line
     private var headerBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(verbatim: "TV")
-                    .font(.system(size: 8.5, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 4.5)
-                    .padding(.vertical, 1.5)
-                    .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.white))
-
-                Text(metaLine)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.56))
-                    .lineLimit(1)
-
-                Spacer(minLength: 8)
-
-                if state.isLive {
-                    LiveActivityLiveBadge(compact: false)
-                        .padding(.trailing, 6)
-                } else if abs(state.playbackSpeed - 1.0) > 0.05 && state.playbackSpeed > 0 {
-                    Text(formatSpeed(state.playbackSpeed))
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.84))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.14)))
-                        .padding(.trailing, 4)
-                }
-
-                LiveActivityVolumeBadge(level: state.volumeLevel, isMuted: state.isMuted)
+        HStack(alignment: .center, spacing: 11) {
+            if let artworkImage = SharedLiveActivityArtworkStore.loadUIImage(fileName: state.artworkFileName) {
+                LiveActivityArtworkThumbnail(image: artworkImage, size: 42, cornerRadius: 9)
             }
 
-            Text(state.displayTitle)
-                .font(.system(size: 14.5, weight: .semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(verbatim: "TV")
+                        .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1.5)
+                        .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.white))
+
+                    Text(metaLine)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.56))
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    if state.isLive {
+                        LiveActivityLiveBadge(compact: false)
+                            .padding(.trailing, 6)
+                    } else if abs(state.playbackSpeed - 1.0) > 0.05 && state.playbackSpeed > 0 {
+                        Text(formatSpeed(state.playbackSpeed))
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.84))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.14)))
+                            .padding(.trailing, 4)
+                    }
+
+                    LiveActivityVolumeBadge(level: state.volumeLevel, isMuted: state.isMuted)
+                }
+
+                Text(state.displayTitle)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
     }
 

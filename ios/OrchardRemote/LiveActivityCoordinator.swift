@@ -89,6 +89,7 @@ final class LiveActivityCoordinator {
         pinned: Bool,
         deviceName: String,
         nowPlaying: NowPlayingState,
+        artworkFileName: String? = nil,
         volumeLevel: Int,
         volumeMax: Int,
         isMuted: Bool
@@ -148,6 +149,7 @@ final class LiveActivityCoordinator {
             tierRaw: nowPlaying.tier.rawValue,
             appName: nowPlaying.appName,
             title: nowPlaying.title,
+            artworkFileName: hasActiveMedia ? artworkFileName : nil,
             isPlaying: nowPlaying.isPlaying,
             isLive: nowPlaying.isLive,
             canSeek: nowPlaying.canSeek,
@@ -364,10 +366,11 @@ final class LiveActivityCoordinator {
     ) -> UpdateUrgency {
         guard let previous else { return .immediate }
 
-        // Push immediately whenever user-visible metadata, playback state, or mute changes.
+        // Push immediately whenever user-visible metadata, artwork, playback state, or mute changes.
         if previous.tierRaw != next.tierRaw ||
             previous.appName != next.appName ||
             previous.title != next.title ||
+            previous.artworkFileName != next.artworkFileName ||
             previous.isPlaying != next.isPlaying ||
             previous.isLive != next.isLive ||
             previous.canSeek != next.canSeek ||
