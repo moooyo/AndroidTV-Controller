@@ -15,7 +15,7 @@ struct OrchardLiveActivityWidget: Widget {
                 deviceName: context.attributes.deviceName,
                 state: context.state
             )
-            .activityBackgroundTint(Color.black)
+            .activityBackgroundTint(Color.black.opacity(0.45))
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
