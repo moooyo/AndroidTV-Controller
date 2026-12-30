@@ -45,8 +45,8 @@ public struct LiveActivityArtworkThumbnail: View {
     }
 }
 
-/// Shared pure OLED black Lock Screen & Dynamic Island Live Activity presentation
-/// matching the Apple TV Remote visual design language (`#000000` / `#2C2C2E`).
+/// Dark frosted glass Lock Screen & OLED Dynamic Island Live Activity presentation
+/// matching native Apple Now Playing controls while keeping crisp high-contrast legibility.
 public struct LockScreenRemoteView: View {
     public let deviceName: String
     public let state: OrchardRemoteAttributes.ContentState
@@ -68,7 +68,6 @@ public struct LockScreenRemoteView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(Color.black)
     }
 
     // Two-line Apple-native hierarchy: optional leading artwork + compact metadata row + title line
@@ -85,11 +84,11 @@ public struct LockScreenRemoteView: View {
                         .foregroundStyle(.black)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.white))
+                        .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.white.opacity(0.92)))
 
                     Text(metaLine)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.56))
+                        .foregroundStyle(.white.opacity(0.68))
                         .lineLimit(1)
 
                     Spacer(minLength: 8)
@@ -101,10 +100,10 @@ public struct LockScreenRemoteView: View {
                         Text(formatSpeed(state.playbackSpeed))
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.84))
+                            .foregroundStyle(.white.opacity(0.88))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.14)))
+                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.16)))
                             .padding(.trailing, 4)
                     }
 
@@ -167,14 +166,14 @@ public struct LiveActivityProgressBar: View {
                     }
                     .font(.system(size: 10, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(.white.opacity(0.64))
                 }
             } else {
                 GeometryReader { geo in
                     let fillWidth = max(0, geo.size.width * state.progressFraction)
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.white.opacity(0.16))
+                            .fill(Color.white.opacity(compact ? 0.16 : 0.22))
                             .frame(height: compact ? 3 : 4)
                         Capsule()
                             .fill(Color.white)
@@ -191,7 +190,7 @@ public struct LiveActivityProgressBar: View {
                     }
                     .font(.system(size: 10, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(.white.opacity(0.64))
                 }
             }
         }
@@ -226,7 +225,12 @@ public struct LiveActivityControlRow: View {
     private var volHalfWidth: CGFloat { compact ? 35 : 39 }
     private var iconSize: CGFloat { compact ? 14.5 : 16.5 }
     private var playIconSize: CGFloat { compact ? 15.5 : 17.5 }
-    private var buttonFill: Color { Color(red: 0.173, green: 0.173, blue: 0.18) } // #2C2C2E
+    private var buttonFill: Color {
+        compact ? Color(red: 0.173, green: 0.173, blue: 0.18) : Color.white.opacity(0.14)
+    }
+    private var buttonStroke: Color {
+        compact ? Color.white.opacity(0.08) : Color.white.opacity(0.14)
+    }
     private var skipDisabled: Bool { !state.allowsSkipButtons }
 
     public var body: some View {
@@ -238,7 +242,7 @@ public struct LiveActivityControlRow: View {
                     .foregroundStyle(.white)
                     .frame(width: buttonSize, height: buttonSize)
                     .background(Circle().fill(buttonFill))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+                    .overlay(Circle().strokeBorder(buttonStroke, lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .disabled(skipDisabled)
@@ -250,7 +254,7 @@ public struct LiveActivityControlRow: View {
                     .font(.system(size: playIconSize, weight: .semibold))
                     .foregroundStyle(.black)
                     .frame(width: playWidth, height: buttonSize)
-                    .background(Capsule().fill(Color.white))
+                    .background(Capsule().fill(Color.white.opacity(compact ? 1.0 : 0.94)))
             }
             .buttonStyle(.plain)
 
@@ -261,7 +265,7 @@ public struct LiveActivityControlRow: View {
                     .foregroundStyle(.white)
                     .frame(width: buttonSize, height: buttonSize)
                     .background(Circle().fill(buttonFill))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+                    .overlay(Circle().strokeBorder(buttonStroke, lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .disabled(skipDisabled)
@@ -275,10 +279,10 @@ public struct LiveActivityControlRow: View {
                     .font(.system(size: iconSize - 1, weight: .medium))
                     .foregroundStyle(state.isMuted ? .black : .white)
                     .frame(width: buttonSize, height: buttonSize)
-                    .background(Circle().fill(state.isMuted ? Color.white : buttonFill))
+                    .background(Circle().fill(state.isMuted ? Color.white.opacity(compact ? 1.0 : 0.94) : buttonFill))
                     .overlay(
                         Circle().strokeBorder(
-                            state.isMuted ? Color.clear : Color.white.opacity(0.08),
+                            state.isMuted ? Color.clear : buttonStroke,
                             lineWidth: 0.5
                         )
                     )
@@ -298,7 +302,7 @@ public struct LiveActivityControlRow: View {
                 .buttonStyle(.plain)
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.14))
+                    .fill(Color.white.opacity(compact ? 0.14 : 0.18))
                     .frame(width: 0.75, height: buttonSize * 0.44)
 
                 Button(intent: TVVolumeStepIntent(delta: 1)) {
@@ -312,7 +316,7 @@ public struct LiveActivityControlRow: View {
                 .buttonStyle(.plain)
             }
             .background(Capsule().fill(buttonFill))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+            .overlay(Capsule().strokeBorder(buttonStroke, lineWidth: 0.5))
         }
     }
 }
