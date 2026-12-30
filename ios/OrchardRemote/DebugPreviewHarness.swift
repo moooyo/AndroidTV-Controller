@@ -277,7 +277,7 @@ struct DebugPreviewRootView: View {
 
                 // Real LockScreenRemoteView (VOD)
                 LockScreenRemoteView(deviceName: "Living Room TV", state: vodState)
-                    .background(Color.black.opacity(0.35))
+                    .background(Color.black.opacity(0.18))
                     .background(.ultraThinMaterial)
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .overlay(
@@ -287,7 +287,7 @@ struct DebugPreviewRootView: View {
 
                 // Real LockScreenRemoteView (PureLive + Muted)
                 LockScreenRemoteView(deviceName: "Living Room TV", state: liveState)
-                    .background(Color.black.opacity(0.35))
+                    .background(Color.black.opacity(0.18))
                     .background(.ultraThinMaterial)
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .overlay(

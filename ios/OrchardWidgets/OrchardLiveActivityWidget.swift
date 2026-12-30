@@ -15,7 +15,7 @@ struct OrchardLiveActivityWidget: Widget {
                 deviceName: context.attributes.deviceName,
                 state: context.state
             )
-            .activityBackgroundTint(Color.black.opacity(0.35))
+            .activityBackgroundTint(Color.black.opacity(0.18))
         } dynamicIsland: { context in
             DynamicIsland {
                 // Left of TrueDepth camera cutout: generous inset from the 44pt top-left corner curve
