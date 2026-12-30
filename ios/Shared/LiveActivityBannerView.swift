@@ -33,27 +33,32 @@ public struct LiveActivityArtworkThumbnail: View {
         if isCircular {
             base
                 .clipShape(Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(borderOpacity), lineWidth: 0.5))
         } else {
             base
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5)
+                        .strokeBorder(Color.primary.opacity(borderOpacity), lineWidth: 0.5)
                 )
         }
     }
 }
 
-/// Dark frosted glass Lock Screen & OLED Dynamic Island Live Activity presentation
-/// matching native Apple Now Playing controls while keeping crisp high-contrast legibility.
+/// Native adaptive system-glass Lock Screen & OLED Dynamic Island Live Activity presentation.
 public struct LockScreenRemoteView: View {
     public let deviceName: String
     public let state: OrchardRemoteAttributes.ContentState
 
+    @Environment(\.colorScheme) private var colorScheme
+
     public init(deviceName: String, state: OrchardRemoteAttributes.ContentState) {
         self.deviceName = deviceName
         self.state = state
+    }
+
+    private var invertedForeground: Color {
+        colorScheme == .dark ? .black : .white
     }
 
     public var body: some View {
@@ -81,14 +86,14 @@ public struct LockScreenRemoteView: View {
                 HStack(spacing: 6) {
                     Text(verbatim: "TV")
                         .font(.system(size: 8.5, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(invertedForeground)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.white.opacity(0.92)))
+                        .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(.primary))
 
                     Text(metaLine)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.68))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
 
                     Spacer(minLength: 8)
@@ -100,19 +105,19 @@ public struct LockScreenRemoteView: View {
                         Text(formatSpeed(state.playbackSpeed))
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(.primary.opacity(0.88))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.16)))
+                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.12)))
                             .padding(.trailing, 4)
                     }
 
-                    LiveActivityVolumeBadge(level: state.volumeLevel, isMuted: state.isMuted)
+                    LiveActivityVolumeBadge(level: state.volumeLevel, isMuted: state.isMuted, adaptive: true)
                 }
 
                 Text(state.displayTitle)
                     .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -154,7 +159,7 @@ public struct LiveActivityProgressBar: View {
                     EmptyView()
                 }
                 .progressViewStyle(.linear)
-                .tint(.white)
+                .tint(compact ? Color.white : Color.primary)
                 .frame(height: compact ? 3 : 4)
 
                 if !compact {
@@ -166,17 +171,17 @@ public struct LiveActivityProgressBar: View {
                     }
                     .font(.system(size: 10, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.64))
+                    .foregroundStyle(.secondary)
                 }
             } else {
                 GeometryReader { geo in
                     let fillWidth = max(0, geo.size.width * state.progressFraction)
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.white.opacity(compact ? 0.16 : 0.22))
+                            .fill(compact ? Color.white.opacity(0.16) : Color.primary.opacity(0.18))
                             .frame(height: compact ? 3 : 4)
                         Capsule()
-                            .fill(Color.white)
+                            .fill(compact ? Color.white : Color.primary)
                             .frame(width: fillWidth, height: compact ? 3 : 4)
                     }
                 }
@@ -190,7 +195,7 @@ public struct LiveActivityProgressBar: View {
                     }
                     .font(.system(size: 10, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.64))
+                    .foregroundStyle(.secondary)
                 }
             }
         }
@@ -214,6 +219,8 @@ public struct LiveActivityControlRow: View {
     public let state: OrchardRemoteAttributes.ContentState
     public let compact: Bool
 
+    @Environment(\.colorScheme) private var colorScheme
+
     public init(state: OrchardRemoteAttributes.ContentState, compact: Bool) {
         self.state = state
         self.compact = compact
@@ -226,10 +233,19 @@ public struct LiveActivityControlRow: View {
     private var iconSize: CGFloat { compact ? 14.5 : 16.5 }
     private var playIconSize: CGFloat { compact ? 15.5 : 17.5 }
     private var buttonFill: Color {
-        compact ? Color(red: 0.173, green: 0.173, blue: 0.18) : Color.white.opacity(0.14)
+        compact ? Color(red: 0.173, green: 0.173, blue: 0.18) : Color.primary.opacity(0.12)
     }
     private var buttonStroke: Color {
-        compact ? Color.white.opacity(0.08) : Color.white.opacity(0.14)
+        compact ? Color.white.opacity(0.08) : Color.primary.opacity(0.10)
+    }
+    private var iconForeground: Color {
+        compact ? .white : .primary
+    }
+    private var primaryFill: Color {
+        compact ? .white : .primary
+    }
+    private var primaryForeground: Color {
+        compact ? .black : (colorScheme == .dark ? .black : .white)
     }
     private var skipDisabled: Bool { !state.allowsSkipButtons }
 
@@ -239,7 +255,7 @@ public struct LiveActivityControlRow: View {
             Button(intent: TVSkipIntent(seconds: -10)) {
                 Image(systemName: "gobackward.10")
                     .font(.system(size: iconSize, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(iconForeground)
                     .frame(width: buttonSize, height: buttonSize)
                     .background(Circle().fill(buttonFill))
                     .overlay(Circle().strokeBorder(buttonStroke, lineWidth: 0.5))
@@ -248,13 +264,13 @@ public struct LiveActivityControlRow: View {
             .disabled(skipDisabled)
             .opacity(skipDisabled ? 0.34 : 1.0)
 
-            // 2. Play / Pause (crisp white primary action)
+            // 2. Play / Pause (high-contrast primary action)
             Button(intent: TVPlayPauseIntent()) {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: playIconSize, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(primaryForeground)
                     .frame(width: playWidth, height: buttonSize)
-                    .background(Capsule().fill(Color.white.opacity(compact ? 1.0 : 0.94)))
+                    .background(Capsule().fill(primaryFill))
             }
             .buttonStyle(.plain)
 
@@ -262,7 +278,7 @@ public struct LiveActivityControlRow: View {
             Button(intent: TVSkipIntent(seconds: 10)) {
                 Image(systemName: "goforward.10")
                     .font(.system(size: iconSize, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(iconForeground)
                     .frame(width: buttonSize, height: buttonSize)
                     .background(Circle().fill(buttonFill))
                     .overlay(Circle().strokeBorder(buttonStroke, lineWidth: 0.5))
@@ -273,13 +289,13 @@ public struct LiveActivityControlRow: View {
 
             Spacer(minLength: compact ? 4 : 6)
 
-            // 4. Mute toggle (white inverted when muted)
+            // 4. Mute toggle (inverted when muted)
             Button(intent: TVMuteIntent()) {
                 Image(systemName: state.isMuted ? "speaker.slash.fill" : "speaker.slash")
                     .font(.system(size: iconSize - 1, weight: .medium))
-                    .foregroundStyle(state.isMuted ? .black : .white)
+                    .foregroundStyle(state.isMuted ? primaryForeground : iconForeground)
                     .frame(width: buttonSize, height: buttonSize)
-                    .background(Circle().fill(state.isMuted ? Color.white.opacity(compact ? 1.0 : 0.94) : buttonFill))
+                    .background(Circle().fill(state.isMuted ? primaryFill : buttonFill))
                     .overlay(
                         Circle().strokeBorder(
                             state.isMuted ? Color.clear : buttonStroke,
@@ -294,7 +310,7 @@ public struct LiveActivityControlRow: View {
                 Button(intent: TVVolumeStepIntent(delta: -1)) {
                     Image(systemName: "speaker.minus.fill")
                         .font(.system(size: iconSize - 2, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(iconForeground)
                         .frame(width: volHalfWidth, height: buttonSize)
                         .padding(.leading, 2)
                         .contentShape(Rectangle())
@@ -302,13 +318,13 @@ public struct LiveActivityControlRow: View {
                 .buttonStyle(.plain)
 
                 Rectangle()
-                    .fill(Color.white.opacity(compact ? 0.14 : 0.18))
+                    .fill(compact ? Color.white.opacity(0.14) : Color.primary.opacity(0.18))
                     .frame(width: 0.75, height: buttonSize * 0.44)
 
                 Button(intent: TVVolumeStepIntent(delta: 1)) {
                     Image(systemName: "speaker.plus.fill")
                         .font(.system(size: iconSize - 2, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(iconForeground)
                         .frame(width: volHalfWidth, height: buttonSize)
                         .padding(.trailing, 2)
                         .contentShape(Rectangle())
@@ -324,22 +340,32 @@ public struct LiveActivityControlRow: View {
 public struct LiveActivityVolumeBadge: View {
     public let level: Int
     public let isMuted: Bool
+    public let adaptive: Bool
 
-    public init(level: Int, isMuted: Bool) {
+    public init(level: Int, isMuted: Bool, adaptive: Bool = false) {
         self.level = level
         self.isMuted = isMuted
+        self.adaptive = adaptive
     }
 
     public var body: some View {
         HStack(spacing: 3.5) {
             Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(isMuted ? .white : .white.opacity(0.75))
+                .foregroundStyle(
+                    adaptive
+                        ? (isMuted ? Color.primary : Color.primary.opacity(0.75))
+                        : (isMuted ? Color.white : Color.white.opacity(0.75))
+                )
 
             Text(verbatim: "\(level)")
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(isMuted ? .white.opacity(0.5) : .white.opacity(0.75))
+                .foregroundStyle(
+                    adaptive
+                        ? (isMuted ? Color.primary.opacity(0.45) : Color.primary.opacity(0.75))
+                        : (isMuted ? Color.white.opacity(0.5) : Color.white.opacity(0.75))
+                )
         }
     }
 }
@@ -359,7 +385,7 @@ public struct LiveActivityLiveBadge: View {
             Text("LIVE")
                 .font(.system(size: compact ? 9.5 : 10, weight: .bold))
                 .tracking(0.4)
-                .foregroundStyle(.white)
+                .foregroundStyle(compact ? Color.white : Color.primary)
         }
     }
 }
